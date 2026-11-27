@@ -1,65 +1,236 @@
 #include <genesis.h>
+#include "art.h"
 
-/* Arena MD V0.0.1: teste de movimento local para 2 jogadores. */
-#define MAP_W 20
-#define MAP_H 14
-
-static s16 px[2] = {1, 17};
-static s16 py[2] = {1, 11};
-
-static bool isWall(s16 x, s16 y)
-{
-    if (x <= 0 || x >= MAP_W - 1 || y <= 0 || y >= MAP_H - 1)
-        return TRUE;
-    return ((x % 2) == 0) && ((y % 2) == 0);
+/* V0.0.2 - Castelo Esquecido. Original extracted art, two local players. */
+#define W 19
+#define H 11
+#define X0 8
+#define Y0 40
+#define BASE TILE_USER_INDEX
+#define PLAYERS 2
+#define MONSTERS 5
+#define NSPR 9
+#define FLOOR 0
+#define STONE 1
+#define CRATE 2
+#define FIREBASE 390
+static u8 map[H][W], flames[H][W], links[H][W];
+static u16 frames, seconds, hz, secondTick, seed=0x5a17;
+static u8 endState;
+static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
+typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,inv;} Actor;
+typedef struct {s16 x,y;u16 fuse;u8 active;} Bomb;
+static Actor player[2], enemy[5];
+static Bomb bomb[2];
+static u16 oldPad[2];
+static const u8 crates[][2]={{3,1},{4,1},{7,1},{11,1},{14,1},{15,1},{3,2},{7,2},{11,2},{15,2},{2,3},{3,3},{7,3},{10,3},{11,3},{15,3},{16,3},{5,4},{9,4},{13,4},{3,5},{4,5},{7,5},{8,5},{11,5},{15,5},{16,5},{1,6},{7,6},{11,6},{17,6},{2,7},{3,7},{9,7},{10,7},{13,7},{15,7},{16,7},{3,8},{7,8},{11,8},{15,8},{4,9},{5,9},{12,9},{13,9},{16,9}};
+static const u8 enemyStart[5][2]={{9,1},{5,7},{5,3},{13,5},{9,9}};
+static u16 rng(void){seed=(u16)(seed*25173U+13849U);return seed;}
+static s16 absv(s16 n){return n<0?-n:n;}
+static s16 cx(const Actor *a){return (a->x+8)>>4;}
+static s16 cy(const Actor *a){return (a->y+8)>>4;}
+static bool inside(s16 x,s16 y){return x>0&&x<W-1&&y>0&&y<H-1;}
+static void image(VDPPlane plane,u16 tile,u16 tw,u16 th,u16 p,u16 x,u16 y){
+    u16 a,b;
+    for(a=0;a<tw;a++)for(b=0;b<th;b++)
+        VDP_setTileMapXY(plane,TILE_ATTR_FULL(p,0,0,0,BASE+tile+a*th+b),x+a,y+b);
 }
-
-static void drawCell(s16 x, s16 y, const char *text)
-{
-    VDP_drawText(text, (u16)(x * 2), (u16)(y * 2));
+static void clearCell(s16 x,s16 y){
+    u16 a,b;for(a=0;a<2;a++)for(b=0;b<2;b++)VDP_setTileMapXY(BG_A,0,1+x*2+a,5+y*2+b);
 }
-
-int main(bool hardReset)
-{
-    u16 x, y, i, tick = 0;
-    (void)hardReset;
-    JOY_init();
-    VDP_setScreenWidth320();
-
-    for (y = 0; y < MAP_H; y++)
-        for (x = 0; x < MAP_W; x++)
-            if (isWall((s16)x, (s16)y))
-                drawCell((s16)x, (s16)y, "##");
-
-    drawCell(px[0], py[0], "P1");
-    drawCell(px[1], py[1], "P2");
-
-    while (TRUE)
-    {
-        SYS_doVBlankProcess();
-        if (++tick < 6) continue;
-        tick = 0;
-
-        for (i = 0; i < 2; i++)
-        {
-            const u16 pad = JOY_readJoypad(i == 0 ? JOY_1 : JOY_2);
-            s16 nextX = px[i];
-            s16 nextY = py[i];
-
-            if (pad & BUTTON_UP) nextY--;
-            else if (pad & BUTTON_DOWN) nextY++;
-            else if (pad & BUTTON_LEFT) nextX--;
-            else if (pad & BUTTON_RIGHT) nextX++;
-            else continue;
-
-            if (isWall(nextX, nextY)) continue;
-            if (nextX == px[1 - i] && nextY == py[1 - i]) continue;
-
-            drawCell(px[i], py[i], "  ");
-            px[i] = nextX;
-            py[i] = nextY;
-            drawCell(px[i], py[i], i == 0 ? "P1" : "P2");
+static void drawCell(s16 x,s16 y){
+    u16 t=(x+y)&1?4:0;
+    if(map[y][x]==STONE)t=(x==0||x==W-1||y==0||y==H-1)?16:8;
+    else if(map[y][x]==CRATE)t=12;
+    image(BG_B,t,2,2,0,1+x*2,5+y*2);
+}
+static void drawFlame(s16 x,s16 y){
+    image(BG_A,FIREBASE+((frames/5)&1)*64+links[y][x]*4,2,2,3,1+x*2,5+y*2);
+}
+static void drawHUD(void){
+    char num[2]={'0',0}, clock[6]={'0','0',':','0','0',0};
+    num[0]='0'+player[0].lives; VDP_drawText(num,8,1);
+    num[0]='0'+player[1].lives; VDP_drawText(num,19,1);
+    clock[0]='0'+seconds/600;clock[1]='0'+(seconds/60)%10;clock[3]='0'+(seconds%60)/10;clock[4]='0'+seconds%10;
+    VDP_drawText(clock,24,1);
+}
+static void actorAt(Actor *a,s16 x,s16 y){
+    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;
+}
+static bool blocked(s16 x,s16 y){
+    u16 i;if(!inside(x,y)||map[y][x]!=FLOOR)return TRUE;
+    for(i=0;i<2;i++)if(bomb[i].active&&bomb[i].x==x&&bomb[i].y==y)return TRUE;
+    return FALSE;
+}
+static bool step(Actor *a,u8 d,s16 other){
+    s16 x=(a->x>>4)+dx[d],y=(a->y>>4)+dy[d];a->dir=d;
+    if(blocked(x,y))return FALSE;
+    if(other>=0&&player[other].alive&&((player[other].tx>>4)==x&&(player[other].ty>>4)==y))return FALSE;
+    a->tx=x*16;a->ty=y*16;a->moving=1;return TRUE;
+}
+static void move(Actor *a,s16 speed){
+    if(a->x<a->tx)a->x+=speed;else if(a->x>a->tx)a->x-=speed;
+    if(a->y<a->ty)a->y+=speed;else if(a->y>a->ty)a->y-=speed;
+    if(a->x==a->tx&&a->y==a->ty)a->moving=0;
+}
+static void killPlayer(u16 i){
+    Actor *a=&player[i];if(!a->alive||a->inv)return;
+    a->alive=0;a->moving=0;if(a->lives)a->lives--;drawHUD();
+}
+static void blast(s16 x,s16 y,u8 mask){
+    flames[y][x]=(u8)(hz/2);links[y][x]|=mask;drawFlame(x,y);
+}
+static void explode(u16 i){
+    s16 x,y,nx,ny;u16 d,j;u8 mask=0;
+    if(!bomb[i].active)return;
+    x=bomb[i].x;y=bomb[i].y;bomb[i].active=0;
+    for(d=0;d<4;d++){
+        nx=x+dx[d];ny=y+dy[d];
+        if(!inside(nx,ny)||map[ny][nx]==STONE)continue;
+        mask|=1<<d;
+        if(map[ny][nx]==CRATE){map[ny][nx]=FLOOR;drawCell(nx,ny);}
+        blast(nx,ny,1<<((d+2)&3));
+        for(j=0;j<2;j++)if(bomb[j].active&&bomb[j].x==nx&&bomb[j].y==ny)explode(j);
+    }
+    blast(x,y,mask);
+}
+static void bombsUpdate(void){
+    u16 i; s16 x,y;
+    for(y=1;y<H-1;y++)for(x=1;x<W-1;x++)if(flames[y][x]){
+        if(!--flames[y][x]){links[y][x]=0;clearCell(x,y);}
+        else if(frames%5==0)drawFlame(x,y);
+    }
+    for(i=0;i<2;i++)if(bomb[i].active){
+        if(flames[bomb[i].y][bomb[i].x]||!--bomb[i].fuse)explode(i);
+    }
+}
+static void putBomb(u16 i){
+    s16 x=cx(&player[i]),y=cy(&player[i]);
+    if(bomb[i].active||blocked(x,y)||flames[y][x])return;
+    bomb[i].x=x;bomb[i].y=y;bomb[i].active=1;bomb[i].fuse=hz*3;
+}
+static void controls(void){
+    u16 i;
+    for(i=0;i<2;i++){
+        Actor *a=&player[i];u16 pad=JOY_readJoypad(i?JOY_2:JOY_1),pressed=pad&~oldPad[i];oldPad[i]=pad;
+        if(!a->alive){
+            if(a->lives&&(pressed&BUTTON_START)){
+                s16 x=i?17:1,y=1;
+                if(!blocked(x,y)&&!flames[y][x]){actorAt(a,x,y);a->inv=(u8)hz;}
+            }
+            continue;
         }
+        if(a->inv)a->inv--;
+        if(pressed&(BUTTON_A|BUTTON_B|BUTTON_C))putBomb(i);
+        if(!a->moving){
+            if(pad&BUTTON_UP)step(a,0,1-i);
+            else if(pad&BUTTON_RIGHT)step(a,1,1-i);
+            else if(pad&BUTTON_DOWN)step(a,2,1-i);
+            else if(pad&BUTTON_LEFT)step(a,3,1-i);
+        }
+        if(a->moving)move(a,2);
+    }
+}
+static void monsters(void){
+    u16 i,j,n;u8 d;
+    for(i=0;i<5;i++){
+        Actor *a=&enemy[i];if(!a->alive)continue;
+        if(!a->moving){
+            if(a->wait)a->wait--;
+            else{
+                d=(u8)(rng()>>14);
+                for(n=0;n<4;n++)if(step(a,(d+n)&3,-1))break;
+                if(n==4)a->wait=8;
+            }
+        }
+        if(a->moving){
+            move(a,i<2?2:1);
+            if(!a->moving)a->wait=i<2?(u8)(hz/2+rng()%16):(u8)(rng()%10);
+        }
+        if(flames[cy(a)][cx(a)]){a->alive=0;continue;}
+        for(j=0;j<2;j++)if(player[j].alive&&absv(player[j].x-a->x)<10&&absv(player[j].y-a->y)<10)killPlayer(j);
+    }
+}
+static void sprite(u16 i,s16 x,s16 y,u16 tile,u16 p,u8 h,bool flip,bool show){
+    VDP_setSpriteFull(i,show?x:-32,show?y:-32,SPRITE_SIZE(2,h),TILE_ATTR_FULL(p,1,0,flip,BASE+tile),i==NSPR-1?0:i+1);
+}
+static void render(void){
+    u16 i,t;Actor *a;
+    for(i=0;i<2;i++){
+        a=&player[i];
+        if(a->dir==1||a->dir==3)t=72+(a->moving?(frames/5%4)*6:0);
+        else t=60+(a->moving?(frames/5%2)*6:0);
+        if(i)t+=42;
+        sprite(i,X0+a->x,Y0+a->y-8,t,i+1,3,a->dir==3,a->alive&&(!a->inv||((frames/4)&1)));
+    }
+    for(i=0;i<5;i++){
+        s16 lift=0;a=&enemy[i];
+        if(i<2){
+            t=144+(a->moving?((frames/3)%4)*4:0);
+            if(a->moving){s16 rem=absv(a->tx-a->x)+absv(a->ty-a->y);lift=rem<8?rem/2:(16-rem)/2;}
+            sprite(i+2,X0+a->x,Y0+a->y-lift,t,3,2,a->dir==3,a->alive);
+        }else{
+            t=160+(a->moving?((frames/7)%3)*6:0);
+            sprite(i+2,X0+a->x,Y0+a->y-8,t,3,3,a->dir==3,a->alive);
+        }
+    }
+    for(i=0;i<2;i++){
+        u16 progress=bomb[i].active?(hz*3-bomb[i].fuse)*5/(hz*3):0;if(progress>4)progress=4;
+        sprite(i+7,X0+bomb[i].x*16,Y0+bomb[i].y*16,178+progress*4,3,2,FALSE,bomb[i].active);
+    }
+    VDP_updateSprites(NSPR,DMA_QUEUE);
+}
+static void startLevel(void){
+    u16 x,y,i;
+    VDP_clearPlane(BG_A,TRUE);VDP_clearPlane(BG_B,TRUE);
+    frames=0;seconds=180;secondTick=0;endState=0;
+    for(y=0;y<H;y++)for(x=0;x<W;x++){
+        map[y][x]=(!inside(x,y)||(!(x&1)&&!(y&1)))?STONE:FLOOR;
+        flames[y][x]=0;links[y][x]=0;
+    }
+    for(i=0;i<sizeof(crates)/sizeof(crates[0]);i++)if(map[crates[i][1]][crates[i][0]]==FLOOR)map[crates[i][1]][crates[i][0]]=CRATE;
+    for(y=0;y<H;y++)for(x=0;x<W;x++)drawCell(x,y);
+    /* Architectural art above the arena, same source sheet. */
+    for(x=1;x<39;x+=2)image(BG_B,16,2,2,0,x,3);
+    image(BG_B,20,4,4,0,18,3);image(BG_B,36,2,4,0,4,3);image(BG_B,36,2,4,0,34,3);
+    image(BG_B,44,2,3,0,10,3);image(BG_B,44,2,3,0,28,3);
+    image(BG_B,50,2,3,0,14,3);image(BG_B,50,2,3,0,24,3);
+    /* The four original HUD panels, adapted to the display resolution. */
+    image(BG_B,226,10,3,1,0,0);image(BG_B,256,10,3,2,11,0);
+    image(BG_B,286,10,3,0,22,0);image(BG_B,316,6,3,0,34,0);
+    for(i=0;i<2;i++){actorAt(&player[i],i?17:1,1);player[i].lives=2;bomb[i].active=0;bomb[i].x=0;bomb[i].y=0;}
+    for(i=0;i<5;i++){actorAt(&enemy[i],enemyStart[i][0],enemyStart[i][1]);enemy[i].wait=(u8)(20+i*4);}
+    oldPad[0]=JOY_readJoypad(JOY_1);oldPad[1]=JOY_readJoypad(JOY_2);
+    drawHUD();
+}
+int main(bool hardReset){
+    u16 i,remaining,pad;
+    (void)hardReset;JOY_init();VDP_setScreenWidth320();
+    VDP_setPlaneSize(64,32,TRUE);VDP_setBackgroundColor(0);
+    for(i=0;i<4;i++)PAL_setPalette(i,art_pal[i],CPU);
+    VDP_loadTileData(art_data,BASE,ART_TILES,DMA);
+    VDP_setTextPlane(BG_A);VDP_setTextPalette(PAL1);VDP_setTextPriority(1);
+    hz=SYS_isPAL()?50:60;startLevel();
+    while(TRUE){
+        if(endState){
+            pad=JOY_readJoypad(JOY_1)|JOY_readJoypad(JOY_2);
+            if((pad&BUTTON_START)&&!(oldPad[0]&BUTTON_START)){startLevel();}
+            else oldPad[0]=pad;
+        }else{
+            frames++;
+            controls();bombsUpdate();monsters();
+            for(i=0;i<2;i++)if(player[i].alive&&flames[cy(&player[i])][cx(&player[i])])killPlayer(i);
+            if(++secondTick>=hz){secondTick=0;if(seconds)seconds--;drawHUD();}
+            remaining=0;for(i=0;i<5;i++)remaining+=enemy[i].alive;
+            if(!seconds||(!player[0].lives&&!player[1].lives))endState=1;
+            else if(!remaining)endState=2;
+            if(endState){
+                VDP_drawText(endState==1?"GAME OVER":"FASE 1-1 CONCLUIDA",endState==1?15:10,12);
+                VDP_drawText("START PARA REINICIAR",10,14);
+                oldPad[0]=JOY_readJoypad(JOY_1)|JOY_readJoypad(JOY_2);
+            }
+        }
+        render();SYS_doVBlankProcess();
     }
     return 0;
 }

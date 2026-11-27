@@ -1,21 +1,7 @@
-# Arena MD V0.0.1
-
-Protótipo original para **Mega Drive / Genesis** em C com [SGDK](https://github.com/Stephane-D/SGDK).
-
-## Escopo atual
-- Dois jogadores locais (controle 1 e controle 2)
-- D-pad para movimentação em quatro direções
-- Paredes, limites e colisão entre jogadores
-- Personagens temporários `P1` e `P2`, ainda sem sprites
-- Sem bombas, poderes ou arte final nesta versão
-
-## Compilação automática
-O workflow **Build Mega Drive ROM** executa o SGDK no GitHub Actions e publica o artefato `arena-rom` contendo `rom.bin` se a compilação concluir com sucesso.
-
-Para compilar localmente com Docker:
-
-```sh
-docker run --rm -v "$PWD:/src" ghcr.io/stephane-d/sgdk:latest make -f /sgdk/makefile.gen
-```
-
-O arquivo gerado deverá ficar em `out/rom.bin`. A compilação e a execução no EmuSuni do PS4 ainda precisam ser confirmadas em testes reais.
+# Castelo Esquecido - V0.0.2
+Mega Drive / Genesis, SGDK, cooperativo local para dois controles.
+Fase 1-1: direcional para andar, A/B/C para bomba (mapear círculo do PS4 para B), Start para voltar com vidas restantes.
+Arte: pixels recortados da folha aprovada, convertidos para tiles de 8x8, quatro paletas de 16 cores. O arquivo assets/packed.b64 guarda os dados gráficos comprimidos sem perda após a conversão. tools/prepare_art.py reconstrói o cabeçalho SGDK e valida o tamanho.
+Dois slimes, três esqueletos, caixas destrutíveis, bombas de três segundos, fogo direcional, colisões, duas vidas iniciais, três minutos. Os 14 ícones dos poderes estão preparados nos dados, sem efeitos nesta versão. Eliminar os cinco monstros conclui o protótipo da fase. Nenhuma outra fase foi criada.
+Compilar: python3 tools/prepare_art.py, depois docker run --rm -v "$PWD:/src" ghcr.io/stephane-d/sgdk:latest
+A ROM é publicada como artefato do GitHub Actions. Testes no emulador são necessários.

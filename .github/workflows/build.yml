@@ -1,24 +1,23 @@
 name: Build Mega Drive ROM
-
 on:
   push:
     branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+      - name: Decode and validate original sprite tiles
+        run: python3 tools/prepare_art.py
       - name: Compile with SGDK
         run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" ghcr.io/stephane-d/sgdk:latest
       - name: Upload compiled ROM
         uses: actions/upload-artifact@v4
         with:
-          name: arena-rom
+          name: arena-rom-v0.0.2
           path: out/rom.bin
           if-no-files-found: error
