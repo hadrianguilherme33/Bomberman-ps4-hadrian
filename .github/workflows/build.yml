@@ -15,7 +15,7 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
       - name: Compile with SGDK
-        run: docker run --rm -v "$PWD:/src" ghcr.io/stephane-d/sgdk:latest make -f /sgdk/makefile.gen
+        run: docker run --rm -v "$PWD:/src" ghcr.io/stephane-d/sgdk:latest
       - name: Upload compiled ROM
         uses: actions/upload-artifact@v4
         with:
