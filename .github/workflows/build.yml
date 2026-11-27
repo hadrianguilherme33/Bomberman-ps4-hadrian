@@ -1,0 +1,24 @@
+name: Build Mega Drive ROM
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Compile with SGDK
+        run: docker run --rm -v "$PWD:/src" ghcr.io/stephane-d/sgdk:latest make -f /sgdk/makefile.gen
+      - name: Upload compiled ROM
+        uses: actions/upload-artifact@v4
+        with:
+          name: arena-rom
+          path: out/rom.bin
+          if-no-files-found: error
