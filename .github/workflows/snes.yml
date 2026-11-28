@@ -1,0 +1,44 @@
+name: Build Master Bomberman SNES
+on:
+  push:
+    branches: [snes-v016]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Original engine regression
+        run: |
+          python3 tools/prepare_art.py
+          python3 tools/test_collision.py
+          python3 tools/test_monsters.py
+          python3 tools/test_powers.py
+          python3 tools/test_pause.py
+      - name: Convert approved artwork to SNES
+        run: |
+          python3 -m pip install pillow
+          python3 tools/prepare_snes.py
+      - name: Install pinned PVSnesLib
+        run: |
+          mkdir -p "$RUNNER_TEMP/pvsneslib"
+          curl -fsSL https://github.com/alekmaul/pvsneslib/releases/download/4.8.0/pvsneslib_480_64b_linux_release.zip -o "$RUNNER_TEMP/pvsneslib.zip"
+          unzip -q "$RUNNER_TEMP/pvsneslib.zip" -d "$RUNNER_TEMP/pvsneslib"
+          SDK="$(find "$RUNNER_TEMP/pvsneslib" -path '*/devkitsnes/snes_rules' -print -quit)"
+          test -n "$SDK"
+          SDK="$(dirname "$(dirname "$SDK")")"
+          chmod -R +x "$SDK/devkitsnes/bin" "$SDK/devkitsnes/tools" || true
+          echo "PVSNESLIB_HOME=$SDK" >> "$GITHUB_ENV"
+      - name: Compile native ROM
+        run: make -C snes
+      - name: Upload SNES ROM and native artwork previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: master-bomberman-snes-v0.1.6
+          path: |
+            snes/master-bomberman-v016.sfc
+            snes/title-preview.png
+            snes/map-preview.png
+          if-no-files-found: error
