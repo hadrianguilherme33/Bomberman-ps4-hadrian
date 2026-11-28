@@ -17,33 +17,106 @@ for start in (226,256):
         for x in range(63,77): setpixel(start,3,x,y,1)
 for y in range(10,21):
     for x in range(8,73): setpixel(286,3,x,y,1)
-# Resample the original cross to cover its tile completely, removing the
-# empty border from the sheet. Extend active arms to the exact tile edges
-# with consistent width so adjacent cells have no transparent seams.
-source=[[getpixel(198,2,x,y) for x in range(16)] for y in range(16)]
-hot=[(x,y) for y in range(16) for x in range(16) if source[y][x] in (11,12,13,14,15)]
-assert hot
-xmin,xmax=min(x for x,y in hot),max(x for x,y in hot)
-ymin,ymax=min(y for x,y in hot),max(y for x,y in hot)
+# Native 16px pixel art. Palette indices are fixed to avoid extra hardware palettes.
+def paint(start,h,rows,legend):
+    for y,row in enumerate(rows):
+        for x,ch in enumerate(row): setpixel(start,h,x,y,legend[ch])
+def box(start,h,x0,y0,x1,y1,c):
+    for y in range(y0,y1):
+        for x in range(x0,x1):setpixel(start,h,x,y,c)
+# Floor: broad stone slabs, restrained highlights, staggered joints.
+for start in (0,4):
+    for y in range(16):
+        for x in range(16):
+            seam=(y in (0,8) or (x+(4 if y>=8 else 0)+(4 if start==4 else 0))%8==0)
+            c=2 if seam else 3
+            if not seam and (y in (1,9)):c=4
+            elif not seam and (x*13+y*7+start)%31==0:c=4
+            setpixel(start,2,x,y,c)
+# Solid stone block, strong bevel and no noisy dither.
+for y in range(16):
+    for x in range(16):
+        c=3
+        if y>=13 or x>=14:c=2
+        elif x==0 or y==0:c=7
+        elif x==1 or y==1:c=6
+        elif y==7 or (x==8 and y<7) or (x==5 and y>7):c=2
+        elif y in (2,8):c=5
+        setpixel(8,2,x,y,c)
+# Wooden crate, independent dark contour and clear diagonal braces.
+for y in range(16):
+    for x in range(16):
+        if x in (0,15) or y in (0,15):c=9
+        elif y in (1,2) or x in (1,2):c=13
+        elif x in (13,14) or y in (13,14):c=10
+        elif abs(x-y)<=1 or abs(x+y-15)<=1:c=13 if (x+y)%3 else 12
+        elif y in (5,10):c=10
+        else:c=11
+        setpixel(12,2,x,y,c)
+# Hand drawn rounded bomb body 14-16 px wide; fuse is anchored on top.
+# All five stages share silhouette and center, no neighbouring crop pixels.
+for frame in range(5):
+    start=178+frame*4
+    box(start,2,0,0,16,16,0)
+    for y in range(3,16):
+        for x in range(16):
+            xx=2*x-15;yy=2*y-19
+            radius=14 if frame in (1,3,4) else 13
+            if xx*xx+yy*yy>radius*radius:continue
+            c=1 if xx*xx+yy*yy>(radius-2)**2 else 2
+            if 3<=x<=6 and 5<=y<=7:c=4 if y==5 else 3
+            if y>=13 and x>=9:c=1
+            if frame==4 and y<6 and 7<=x<=10:c=3
+            setpixel(start,2,x,y,c)
+    for x,y,c in [(8,3,4),(8,2,4),(9,1,4),(10,1,4),(11,1,12),(11,0,14),(12,1,15),(11,2,14),(10,0,13)]:
+        setpixel(start,2,x,y,c)
+# Four native slime poses, matching ground contact, green volume and clear eyes.
+for f,(width,height) in enumerate([(14,10),(16,6),(12,13),(13,11)]):
+    start=144+4*f;box(start,2,0,0,16,16,0)
+    top=16-height
+    for y in range(top,16):
+        for x in range(16):
+            xx=2*x-15;yy=y-top
+            if abs(xx)>width-1 or (yy==0 and abs(xx)>width-6) or (yy==1 and abs(xx)>width-3):continue
+            edge=(y==15 or abs(xx)>=width-2 or yy==0)
+            c=6 if edge else 9 if yy<3 else 8
+            if not edge and 3<=x<=5 and 1<=yy<=2:c=10
+            if x in (5,10) and yy in (height//2,height//2+1):c=1
+            setpixel(start,2,x,y,c)
+# Broad connected flame: 12-14px arms with a bright inner core,
+# rounded tips at blocked sides, no seam at connected tile edges.
 for frame in range(2):
     for mask in range(16):
-        start=len(data)//32
-        data.extend(bytes(128))
+        start=len(data)//32;data.extend(bytes(128))
         for y in range(16):
             for x in range(16):
-                sx=xmin+(x*(xmax-xmin)+7)//15
-                sy=ymin+(y*(ymax-ymin)+7)//15
-                c=source[sy][sx]
-                if (y<5 and not mask&1) or (x>10 and not mask&2) or (y>10 and not mask&4) or (x<5 and not mask&8):
-                    c=0
-                else:
-                    # Full length arms, with a stable 6px core across boundaries.
-                    active=(y<6 and mask&1 and 5<=x<=10) or (x>9 and mask&2 and 5<=y<=10) or (y>9 and mask&4 and 5<=x<=10) or (x<6 and mask&8 and 5<=y<=10)
-                    if active and c not in (11,12,13,14,15):
-                        cross=x if y<6 or y>9 else y
-                        c=12 if cross in (5,10) else 15 if cross in (7,8) else 14
-                    if frame and c in (12,13,14,15): c=max(11,c-1)
+                ax=abs(2*x-15);ay=abs(2*y-15)
+                central=ax<=13 and ay<=13 and ax+ay<=22
+                arm=((mask&1 and y<=8 and ax<=13) or (mask&4 and y>=7 and ax<=13)
+                     or (mask&2 and x>=7 and ay<=13) or (mask&8 and x<=8 and ay<=13))
+                if not (central or arm):continue
+                dist=min(ax,ay) if mask else max(ax,ay)
+                c=12 if dist>=11 else 13 if dist>=7 else 14 if dist>=3 else 15
+                if central and max(ax,ay)<=5:c=15
+                if frame and c==14 and (x+y)%3==0:c=15
                 setpixel(start,2,x,y,c)
+# HUD stage panel uses same golden outline as its neighbours.
+for y in range(24):
+    for x in range(48):
+        if x in (0,47) or y in (0,23):setpixel(316,3,x,y,9)
+        elif x in (1,46) or y in (1,22):setpixel(316,3,x,y,13)
+# Color the helmet accents in the HUD by the corresponding player palette.
+for start in (226,256):
+    for y in range(5,8):
+        for x in range(32,37):
+            if getpixel(start,3,x,y)!=1:setpixel(start,3,x,y,11)
+# Sharpen original player/skeleton sprites by removing isolated stray pixels.
+for start,h in [(i,3) for i in range(60,144,6)]+[(i,3) for i in range(160,178,6)]:
+    px=[[getpixel(start,h,x,y) for x in range(16)] for y in range(24)]
+    for y in range(24):
+        for x in range(16):
+            if px[y][x] and not any(px[yy][xx] for yy in range(max(0,y-1),min(24,y+2)) for xx in range(max(0,x-1),min(16,x+2)) if (xx,yy)!=(x,y)):
+                setpixel(start,h,x,y,0)
 # Death cels derived from the approved sprites, not replacements for them.
 # Slime flattens and separates into small green droplets.
 assert len(data)//32==518

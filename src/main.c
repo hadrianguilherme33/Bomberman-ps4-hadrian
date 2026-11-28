@@ -1,7 +1,7 @@
 #include <genesis.h>
 #include "art.h"
 
-/* V0.0.3 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.0.4 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -19,12 +19,12 @@
 #define PLAYER_DEATH 558
 #define PLAYER_SPEED 50
 #define SLIME_SPEED 40
-#define SKELETON_SPEED 32
+#define SKELETON_SPEED 224 /* tenths of a pixel per second */
 static u8 map[H][W], flames[H][W], links[H][W];
 static u16 frames, seconds, hz, secondTick, seed=0x5a17;
 static u8 endState;
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
-typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,credit;u16 inv,death;} Actor;
+typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,walk;u16 credit,inv,death;} Actor;
 typedef struct {s16 x,y;u16 fuse;u8 active;} Bomb;
 static Actor player[2], enemy[5];
 static Bomb bomb[2];
@@ -61,7 +61,7 @@ static void drawHUD(void){
     VDP_drawText(clock,24,1);
 }
 static void actorAt(Actor *a,s16 x,s16 y){
-    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;
+    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;
 }
 static bool blocked(s16 x,s16 y){
     u16 i;if(!inside(x,y)||map[y][x]!=FLOOR)return TRUE;
@@ -77,14 +77,54 @@ static bool step(Actor *a,u8 d,s16 other){
 /* Fractional pixel accumulator: the requested speeds are pixels/second,
  * independent of PAL/NTSC and with no overshoot at a tile boundary. */
 static void move(Actor *a,u16 speed){
-    u16 credit=a->credit+speed;
-    while(credit>=hz&&a->moving){
-        credit-=hz;
+    u16 credit=a->credit+speed, unit=hz*10;
+    while(credit>=unit&&a->moving){
+        credit-=unit;
         if(a->x<a->tx)a->x++;else if(a->x>a->tx)a->x--;
         if(a->y<a->ty)a->y++;else if(a->y>a->ty)a->y--;
         if(a->x==a->tx&&a->y==a->ty)a->moving=0;
     }
-    a->credit=(u8)(credit%hz);
+    a->credit=credit%unit;
+}
+/* Player coordinates are independent of the tile lattice. A 12x12
+ * collision box is centered on the feet tile. A bomb may be exited,
+ * but not entered again after the box has cleared it. */
+static bool overlaps(s16 x,s16 y,s16 bx,s16 by){
+    return absv(x-bx)<14&&absv(y-by)<14;
+}
+static bool canWalk(u16 i,s16 x,s16 y){
+    Actor *a=&player[i],*b=&player[1-i];
+    s16 tx,ty;u16 k;
+    for(ty=(y+2)>>4;ty<=((y+13)>>4);ty++)
+        for(tx=(x+2)>>4;tx<=((x+13)>>4);tx++)
+            if(!inside(tx,ty)||map[ty][tx]!=FLOOR)return FALSE;
+    for(k=0;k<2;k++)if(bomb[k].active){
+        s16 bx=bomb[k].x*16,by=bomb[k].y*16;
+        if(overlaps(x,y,bx,by)&&(!overlaps(a->x,a->y,bx,by)||
+            absv(x-bx)+absv(y-by)<absv(a->x-bx)+absv(a->y-by)))return FALSE;
+    }
+    if(b->alive&&absv(x-b->x)<12&&absv(y-b->y)<12&&
+        absv(x-b->x)+absv(y-b->y)<absv(a->x-b->x)+absv(a->y-b->y))return FALSE;
+    return TRUE;
+}
+static bool pixelStep(u16 i,u8 d){
+    Actor *a=&player[i];
+    s16 x=a->x+dx[d],y=a->y+dy[d],delta;
+    if(!canWalk(i,x,y)){
+        /* Only assist alignment near a corridor mouth, never after release. */
+        if(dx[d]){
+            delta=((a->y+8)&~15)-a->y;
+            if(!delta||absv(delta)>6)return FALSE;
+            x=a->x;y=a->y+(delta>0?1:-1);
+        }else{
+            delta=((a->x+8)&~15)-a->x;
+            if(!delta||absv(delta)>6)return FALSE;
+            x=a->x+(delta>0?1:-1);y=a->y;
+        }
+        if(!canWalk(i,x,y))return FALSE;
+    }
+    a->x=a->tx=x;a->y=a->ty=y;a->walk=(a->walk+1)&15;
+    return TRUE;
 }
 static u16 deathDuration(void){return (hz*4)/5;}
 static u16 deathFrame(const Actor *a){
@@ -141,40 +181,56 @@ static void putBomb(u16 i){
 static void controls(void){
     u16 i;
     for(i=0;i<2;i++){
-        Actor *a=&player[i];u16 pad=JOY_readJoypad(i?JOY_2:JOY_1),pressed=pad&~oldPad[i];oldPad[i]=pad;
+        Actor *a=&player[i];u16 pad=JOY_readJoypad(i?JOY_2:JOY_1),pressed=pad&~oldPad[i];
         if(!a->alive){
             if(!a->death&&a->lives&&(pressed&BUTTON_START)){
                 s16 x=i?17:1,y=1;
                 if(!blocked(x,y)&&!flames[y][x]){actorAt(a,x,y);a->inv=hz*10;}
             }
-            continue;
+            oldPad[i]=pad;continue;
         }
         if(a->inv)a->inv--;
         if(pressed&(BUTTON_A|BUTTON_B|BUTTON_C))putBomb(i);
-        if(!a->moving){
-            if(pad&BUTTON_UP)step(a,0,1-i);
-            else if(pad&BUTTON_RIGHT)step(a,1,1-i);
-            else if(pad&BUTTON_DOWN)step(a,2,1-i);
-            else if(pad&BUTTON_LEFT)step(a,3,1-i);
+        {
+            u8 d=4;
+            if(pad&BUTTON_UP)d=0;
+            else if(pad&BUTTON_RIGHT)d=1;
+            else if(pad&BUTTON_DOWN)d=2;
+            else if(pad&BUTTON_LEFT)d=3;
+            a->moving=0;
+            if(d<4){
+                /* A fresh tap starts with one pixel, continuous hold averages 50 px/s. */
+                if(!(pad&oldPad[i]&(BUTTON_UP|BUTTON_RIGHT|BUTTON_DOWN|BUTTON_LEFT)))a->credit=hz*10-PLAYER_SPEED*10;
+                a->dir=d;a->credit+=PLAYER_SPEED*10;
+                while(a->credit>=hz*10){
+                    a->credit-=hz*10;
+                    if(pixelStep(i,d))a->moving=1;
+                    else {a->credit=0;break;}
+                }
+                if(a->credit||a->moving)a->moving=1;
+            }else a->credit=0;
         }
-        if(a->moving)move(a,PLAYER_SPEED);else a->credit=0;
+        oldPad[i]=pad;
     }
 }
 static void monsters(void){
-    u16 i,j,n;u8 d;
+    u16 i,j;u8 d,left,right;
     for(i=0;i<5;i++){
         Actor *a=&enemy[i];if(!a->alive)continue;
         if(!a->moving){
             if(a->wait)a->wait--;
             else{
-                d=(u8)(rng()>>14);
-                for(n=0;n<4;n++)if(step(a,(d+n)&3,-1))break;
-                if(n==4)a->wait=8;
+                d=a->dir;
+                left=(d+3)&3;right=(d+1)&3;
+                if(rng()&0x100){u8 tmp=left;left=right;right=tmp;}
+                if(!step(a,d,-1)&&!step(a,left,-1)&&!step(a,right,-1)&&!step(a,(d+2)&3,-1)){
+                    a->dir=d;a->wait=8;
+                }
             }
         }
         if(a->moving){
-            move(a,i<2?SLIME_SPEED:SKELETON_SPEED);
-            if(!a->moving){a->credit=0;a->wait=i<2?(u8)(hz/2+rng()%(hz/4+1)):(u8)(rng()%10);}
+            move(a,i<2?SLIME_SPEED*10:SKELETON_SPEED);
+            if(!a->moving){a->wait=i<2?(u8)(hz/3+rng()%(hz/6+1)):0;}
         }
         if(flames[cy(a)][cx(a)]){a->alive=0;a->moving=0;a->death=deathDuration();continue;}
         for(j=0;j<2;j++)if(player[j].alive&&absv(player[j].x-a->x)<10&&absv(player[j].y-a->y)<10)killPlayer(j);
@@ -189,9 +245,9 @@ static void render(void){
         a=&player[i];
         if(a->death)t=PLAYER_DEATH+i*24+deathFrame(a)*6;
         else{
-            u16 pos=16-absv(a->tx-a->x)-absv(a->ty-a->y);
+            u16 pos=a->walk;
             if(a->dir==1||a->dir==3)t=72+(a->moving?(pos/4%4)*6:0);
-            else t=60+(a->moving?(pos/4%2)*6:0);
+            else t=a->dir==0?96:60+(a->moving?(pos/4%2)*6:0);
             if(i)t+=42;
         }
         sprite(i,X0+a->x,Y0+a->y-8,t,i+1,3,a->dir==3,a->death||(a->alive&&(!a->inv||((a->inv/(hz/10))&1))));
@@ -216,7 +272,7 @@ static void render(void){
         }
     }
     for(i=0;i<2;i++){
-        u16 progress=bomb[i].active?(hz*3-bomb[i].fuse)*5/(hz*3):0;if(progress>4)progress=4;
+        u16 progress=0;if(bomb[i].active){u16 age=hz*3-bomb[i].fuse;u16 interval=bomb[i].fuse>hz*2?hz/3:bomb[i].fuse>hz?hz/6:hz/12;progress=(age/interval)%4;if(bomb[i].fuse<hz/3)progress=4;}
         sprite(i+7,X0+bomb[i].x*16,Y0+bomb[i].y*16,178+progress*4,3,2,FALSE,bomb[i].active);
     }
     VDP_updateSprites(NSPR,DMA_QUEUE);
@@ -240,7 +296,7 @@ static void startLevel(void){
     image(BG_B,226,10,3,1,0,0);image(BG_B,256,10,3,2,11,0);
     image(BG_B,286,10,3,0,22,0);image(BG_B,316,6,3,0,34,0);
     for(i=0;i<2;i++){actorAt(&player[i],i?17:1,1);player[i].lives=2;bomb[i].active=0;bomb[i].x=0;bomb[i].y=0;}
-    for(i=0;i<5;i++){actorAt(&enemy[i],enemyStart[i][0],enemyStart[i][1]);enemy[i].wait=(u8)(20+i*4);}
+    for(i=0;i<5;i++){actorAt(&enemy[i],enemyStart[i][0],enemyStart[i][1]);enemy[i].wait=(u8)(20+i*4);enemy[i].dir=(u8)(rng()>>14);}
     oldPad[0]=JOY_readJoypad(JOY_1);oldPad[1]=JOY_readJoypad(JOY_2);
     drawHUD();
 }
