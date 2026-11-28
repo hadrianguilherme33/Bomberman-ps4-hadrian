@@ -354,7 +354,8 @@ static void bombsUpdate(void){
 /* Shared screen: when either live player has precision, show the union of
  * immediate blast footprints. Draw only changed cells, behind sprites. */
 static void updateForecast(void){
-    u8 next[H][W],enabled=(player[0].alive&&HAS(&player[0],15))||(player[1].alive&&HAS(&player[1],15));u16 i,d,k,reach;s16 x,y;
+    static u8 next[H][W];
+    u8 enabled=(player[0].alive&&HAS(&player[0],15))||(player[1].alive&&HAS(&player[1],15));u16 i,d,k,reach;s16 x,y;
     if(!forecastDirty&&enabled==forecastEnabled)return;
     if(!enabled&&!forecastEnabled){forecastDirty=0;return;}
     forecastEnabled=enabled;
@@ -519,7 +520,8 @@ static void buildEnemyDanger(void){
 /* Breadth-first search with first-direction propagation, maximum six steps.
  * A single queue of tile IDs is safe: each tile is enqueued at most once. */
 static s16 enemyPath(u16 i,s16 gx,s16 gy,u8 limit,bool avoid,u8 *out){
-    Actor *a=&enemy[i];u8 distance[H][W],first[H][W],queue[W*H];
+    static u8 distance[H][W],first[H][W],queue[W*H];
+    Actor *a=&enemy[i];
     u16 head=0,tail=0; s16 x=a->x>>4,y=a->y>>4,nx,ny;u8 d,k,order=a->dir;
     if(!inside(gx,gy)||!inside(x,y))return -1;
     if(x==gx&&y==gy)return 0;
