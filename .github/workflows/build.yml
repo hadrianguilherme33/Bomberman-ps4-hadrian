@@ -41,7 +41,7 @@ jobs:
       - name: Upload compiled ROM
         uses: actions/upload-artifact@v4
         with:
-          name: master-bomberman-md-v0.1.6
+          name: master-bomberman-md-v0.1.7
           path: |
             out/rom.bin
             previews/*.png

@@ -95,9 +95,12 @@ try:
     run(110);menu=snap("02-menu");expected(menu,"menu")
     press(START);players=snap("03-player-select");expected(players,"players")
     press(DOWN);press(START);run(30);world=snap("04-world");expected(world,"world")
-    run(150);intro=snap("05-intro")
+    run(210);still_world=snap("04b-world-waits")
+    expected(still_world,"world")
+    assert delta(world,still_world)<10,"World started without Start"
+    press(START);run(60);intro=snap("05-intro")
     assert delta(world,intro)>20,"World screen did not transition"
-    run(215);game=snap("06-game")
+    run(160);game=snap("06-game")
     assert len(game.getcolors(320*224))>15,"Arena missing colors"
     run(36,RIGHT,LEFT);run(2);moved=snap("07-two-players-moved")
     # Only compare spawn neighborhoods, not the independently moving enemies.

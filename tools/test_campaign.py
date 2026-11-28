@@ -8,7 +8,8 @@ assert s.count("campaignStage=2")==1
 assert "showCard(campaignStage==1?3:2)" in s
 assert "partySize=menuChoice+1" in s and "player[i].alive=i<partySize" in s
 assert "if(i>=partySize)" in s
-assert "screenTick>=hz*5/2)beginIntro()" in s
+assert "if(pressed&BUTTON_START)beginIntro();" in s
+assert "screenTick>=hz*5/2)beginIntro()" not in s
 assert "if(endState==5)" in s and "screenTick>=hz*7/2)finishIntro()" in s
 assert s.index("if(endState==5)",s.index("int main("))<s.index("tickDeaths();controls()",s.index("int main("))
 assert s.index("if(pressed&BUTTON_B)putBomb(i)")>s.index("if(pixelStep(i,d))")

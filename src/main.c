@@ -2,7 +2,7 @@
 #include "art.h"
 #include "scenes.h"
 
-/* Master Bomberman V0.1.6 - native Mega Drive, original gameplay engine. */
+/* Master Bomberman V0.1.7 - native Mega Drive, original gameplay engine. */
 #define W 19
 #define H 11
 #define X0 8
@@ -60,6 +60,8 @@ static u16 bombSerial;
 #define HAS(a,n) ((a)->abilities&POWER(n))
 static Actor player[2], enemy[5];
 static Bomb bomb[MAX_BOMBS];
+typedef struct {u16 age,ticks;u8 slot,dir;} KickIntent;
+static KickIntent kickIntent[2];
 static u8 visits[MONSTERS][H][W];
 static u16 oldPad[2];
 static const u8 crates[][2]={{3,1},{4,1},{7,1},{11,1},{14,1},{15,1},{3,2},{7,2},{11,2},{15,2},{2,3},{3,3},{7,3},{10,3},{11,3},{15,3},{16,3},{5,4},{9,4},{13,4},{3,5},{4,5},{7,5},{8,5},{11,5},{15,5},{16,5},{1,6},{7,6},{11,6},{17,6},{2,7},{3,7},{9,7},{10,7},{13,7},{15,7},{16,7},{3,8},{7,8},{11,8},{15,8},{4,9},{5,9},{12,9},{13,9},{16,9}};
@@ -187,36 +189,67 @@ static bool kickBomb(Bomb *q,u8 d){
     if(q->embedded||q->remote||q->motion||!bombDestination(x,y))return FALSE;
     moveBombTo(q,x,y,d,1,1);return TRUE;
 }
+/* An intent is measured once per simulation frame, not per moved pixel.
+ * Release, a turn, a new bomb or a blocked destination cancels the windup. */
+static void resetKick(u16 i){kickIntent[i].ticks=0;}
+static bool kickInput(u16 i,u8 d,bool fresh){
+    Actor *a=&player[i];KickIntent *intent=&kickIntent[i];
+    u16 k,slot=MAX_BOMBS; s16 bx,by,along,side;
+    if(d>=4||!HAS(a,4)){resetKick(i);return FALSE;}
+    /* First prioritize a bomb under the feet, but only on a fresh direction
+     * press (or its pending windup). Holding a direction while planting
+     * still allows the player to walk off their new bomb normally. */
+    for(k=0;k<MAX_BOMBS;k++){
+        Bomb *q=&bomb[k];
+        if(!q->active||q->embedded||q->remote||q->motion)continue;
+        if(!centerInBomb(a->x,a->y,q))continue;
+        if(!fresh&&!(intent->ticks&&intent->slot==k&&intent->age==q->age&&intent->dir==d))continue;
+        if(bombDestination(q->x+dx[d],q->y+dy[d])){slot=k;break;}
+    }
+    if(slot==MAX_BOMBS)for(k=0;k<MAX_BOMBS;k++){
+        Bomb *q=&bomb[k];
+        if(!q->active||q->embedded||q->remote||q->motion||centerInBomb(a->x,a->y,q))continue;
+        bx=q->x*16-a->x;by=q->y*16-a->y;
+        along=bx*dx[d]+by*dy[d];side=absv(bx*dy[d]-by*dx[d]);
+        /* Centered, actual contact in the direction of travel. Grazing a
+         * corner or merely being in the neighboring tile is not enough. */
+        if(along<=0||along>16||side>3)continue;
+        if(!overlaps(a->x+dx[d],a->y+dy[d],q->x*16,q->y*16))continue;
+        if(!bombDestination(q->x+dx[d],q->y+dy[d]))continue;
+        slot=k;break;
+    }
+    if(slot==MAX_BOMBS){resetKick(i);return FALSE;}
+    if(!intent->ticks||intent->slot!=slot||intent->age!=bomb[slot].age||intent->dir!=d){
+        intent->slot=slot;intent->age=bomb[slot].age;intent->dir=d;intent->ticks=0;
+    }
+    if(++intent->ticks>=(hz+9)/10){
+        kickBomb(&bomb[slot],d);resetKick(i);
+    }
+    /* Hold position during contact; no movement through the charging bomb. */
+    return TRUE;
+}
 static void punchBomb(u16 i){
-    Actor *a=&player[i];u16 j;u8 d=a->dir;
-    s16 x=cx(a)+dx[d],y=cy(a)+dy[d];
-    if(!HAS(a,5))return;
-    for(j=0;j<MAX_BOMBS;j++){
-        Bomb *q=&bomb[j];u16 k;
-        if(!q->active||q->embedded||q->remote||q->motion||q->x!=x||q->y!=y)continue;
-        /* First valid landing at least three cells beyond the bomb. No wrapping. */
-        for(k=3;k<W;k++){
-            s16 nx=x+dx[d]*k,ny=y+dy[d]*k;
-            if(!inside(nx,ny))break;
-            if(bombDestination(nx,ny)){moveBombTo(q,nx,ny,d,2,k);return;}
+    Actor *a=&player[i];u16 j,pass;u8 d=a->dir;
+    s16 x=cx(a),y=cy(a);
+    if(!HAS(a,5)||d>=4)return;
+    /* Underfoot first, then the adjacent cell in the facing direction. */
+    for(pass=0;pass<2;pass++){
+        for(j=0;j<MAX_BOMBS;j++){
+            Bomb *q=&bomb[j];u16 k;
+            if(!q->active||q->embedded||q->remote||q->motion||q->x!=x||q->y!=y)continue;
+            for(k=3;k<W;k++){
+                s16 nx=x+dx[d]*k,ny=y+dy[d]*k;
+                if(!inside(nx,ny))break;
+                if(bombDestination(nx,ny)){moveBombTo(q,nx,ny,d,2,k);resetKick(i);return;}
+            }
+            return;
         }
-        return;
+        x+=dx[d];y+=dy[d];
     }
 }
 static bool pixelStep(u16 i,u8 d){
     Actor *a=&player[i];
     s16 x=a->x+dx[d],y=a->y+dy[d],delta;
-    if(HAS(a,4)&&terrainWalk(i,x,y)){
-        u16 k;
-        for(k=0;k<MAX_BOMBS;k++){
-            Bomb *q=&bomb[k];
-            if(!q->active||!overlaps(x,y,q->x*16,q->y*16))continue;
-            if((q->passMask&(1<<i))&&!(q->exitMask&(1<<i)))continue;
-            if(dx[d]&&((q->x*16-a->x)*dx[d]<=0||absv(q->y*16-a->y)>8))continue;
-            if(dy[d]&&((q->y*16-a->y)*dy[d]<=0||absv(q->x*16-a->x)>8))continue;
-            kickBomb(q,d);
-        }
-    }
     if(!canWalk(i,x,y)){
         /* Align only against terrain; a bomb does not cause side-sliding. */
         if(terrainWalk(i,x,y))return FALSE;
@@ -254,7 +287,7 @@ static bool dying(void){
 static void killPlayer(u16 i){
     Actor *a=&player[i];u16 j;if(!a->alive||a->inv)return;
     if(a->shield){a->shield=0;a->inv=hz*2;return;}
-    a->abilities=0;a->speed=0;
+    a->abilities=0;a->speed=0;resetKick(i);
     /* Orphaned manual bombs get a normal fuse, so respawn cannot be blocked forever. */
     for(j=0;j<MAX_BOMBS;j++)if(bomb[j].active&&bomb[j].owner==i&&bomb[j].remote){bomb[j].remote=0;bomb[j].fuse=hz*FUSE_SECONDS;}
     a->alive=0;a->moving=0;a->death=playerDeathDuration();{u16 k;for(k=0;k<MAX_BOMBS;k++)bomb[k].passMask&=~(1<<i);}if(a->lives)a->lives--;drawHUD();
@@ -326,7 +359,7 @@ static void moveBomb(Bomb *q){
     u16 total,unit=hz;
     if(!q->motion)return;
     total=q->distance*16;
-    q->credit+=128;
+    q->credit+=q->motion==1?80:128; /* kick 80px/s, punch unchanged */
     while(q->credit>=unit&&q->travel<total){q->credit-=unit;q->travel++;}
     if(q->travel>=total){
         u8 old=q->motion,d=q->dir;
@@ -413,8 +446,9 @@ static void controls(void){
     u16 i;
     for(i=0;i<2;i++){
         Actor *a=&player[i];u16 pad=JOY_readJoypad(i?JOY_2:JOY_1),pressed=pad&~oldPad[i];
-        if(i>=partySize){oldPad[i]=pad;continue;}
+        if(i>=partySize){resetKick(i);oldPad[i]=pad;continue;}
         if(!a->alive){
+            resetKick(i);
             if(!a->death&&a->lives&&(pressed&BUTTON_START)){
                 s16 x=i?17:1,y=1;
                 if(!blocked(x,y)&&!flames[y][x]&&(!player[1-i].alive||absv(player[1-i].x-x*16)>=12||absv(player[1-i].y-y*16)>=12)){actorAt(a,x,y);a->inv=hz*10;}
@@ -436,14 +470,17 @@ static void controls(void){
                 /* Fresh tap and continuous hold; no tile commitment. */
                 u16 speed=(PLAYER_SPEED+a->speed*10)*10;
                 if(!(pad&oldPad[i]&(BUTTON_UP|BUTTON_RIGHT|BUTTON_DOWN|BUTTON_LEFT)))a->credit=speed<hz*10?hz*10-speed:0;
-                a->dir=d;a->credit+=speed;
+                a->dir=d;
+                {static const u16 directionButton[4]={BUTTON_UP,BUTTON_RIGHT,BUTTON_DOWN,BUTTON_LEFT};
+                if(kickInput(i,d,!(oldPad[i]&directionButton[d])))a->credit=0;
+                else a->credit+=speed;}
                 while(a->credit>=hz*10){
                     a->credit-=hz*10;
                     if(pixelStep(i,d))a->moving=1;
                     else {a->credit=0;break;}
                 }
                 if(a->credit||a->moving)a->moving=1;
-            }else a->credit=0;
+            }else {a->credit=0;resetKick(i);}
         }
         if(pressed&BUTTON_B)putBomb(i);
         if(pressed&BUTTON_A)punchBomb(i);
@@ -701,15 +738,26 @@ static u16 introGlyph(char ch){
     u16 k;for(k=0;intro_chars[k];k++)if(intro_chars[k]==ch)return BASE+ART_TILES+k*4;
     return 0;
 }
+/* 60Hz-normalized, per-letter anticipation, landing bounce and spring exit. */
 static void introLine(const char *s,u16 row,u16 first,u16 delay){
-    u16 i,n=0,t=(u16)((u32)screenTick*60/hz);s16 p,y,x;
+    u16 i,n=0,t=(u16)((u32)screenTick*60/hz);s16 p,y,x,side;
     while(s[n])n++;
     for(i=0;i<n;i++){
-        p=(s16)t-(s16)(delay+i*2);y=(s16)row;x=160-(s16)n*8+i*16;
-        if(p>=0&&p<24){s16 q=24-p;y-=q*q/3;}
-        else if(p>=24&&p<34){static const s8 bounce[10]={0,-3,-5,-6,-5,-4,-3,-2,-1,0};y+=bounce[p-24];}
-        else if(p>=115){s16 q=p-115;y+=q*q/4-4*q;}
-        if(s[i]==' '||p<0||p>=159||y<-15||y>223)
+        p=(s16)t-(s16)(delay+i*3);
+        y=(s16)row;x=160-(s16)n*8+i*16;side=i*2<n?-1:1;
+        if(p>=0&&p<30){
+            s16 q=30-p;
+            y-=(s16)((s32)q*q*(row+22)/900);
+            x+=side*q*q/60;
+        }else if(p>=30&&p<48){
+            static const s8 bounce[18]={0,3,5,2,-3,-8,-11,-12,-10,-7,-3,0,2,1,-2,-2,-1,0};
+            y+=bounce[p-30];
+        }else if(p>=108){
+            s16 q=p-108;
+            if(q<8)y+=q/2;
+            else {q-=8;y+=4+q-q*q/4;x+=side*q*q/24;}
+        }
+        if(s[i]==' '||p<0||p>=166||y<-15||y>223||x<-15||x>319)
             VDP_setSpriteFull(first+i,-32,-32,SPRITE_SIZE(2,2),0,first+i+1);
         else VDP_setSpriteFull(first+i,x,y,SPRITE_SIZE(2,2),TILE_ATTR_FULL(3,1,0,0,introGlyph(s[i])),first+i+1);
     }
@@ -717,8 +765,8 @@ static void introLine(const char *s,u16 row,u16 first,u16 delay){
 static void introSprites(void){
     u16 i;
     introLine("CASTELO",75,0,0);
-    introLine("ESQUECIDO",96,7,8);
-    introLine("FASE 1/5",124,16,18);
+    introLine("ESQUECIDO",96,7,12);
+    introLine("FASE 1/5",124,16,24);
     for(i=0;i<PAUSE_COUNT;i++)VDP_setSpriteFull(INTRO_COUNT+i,-32,-32,SPRITE_SIZE(2,2),0,INTRO_COUNT+i+1);
 }
 static void render(void){
@@ -802,7 +850,7 @@ static void startLevel(void){
     /* The four original HUD panels, adapted to the display resolution. */
     image(BG_B,226,10,3,1,0,0);image(BG_B,256,10,3,2,11,0);
     image(BG_B,286,10,3,0,22,0);image(BG_B,316,6,3,0,34,0);
-    for(i=0;i<2;i++){actorAt(&player[i],i?17:1,1);player[i].lives=i<partySize?2:0;player[i].alive=i<partySize;player[i].capacity=1;player[i].range=1;}
+    for(i=0;i<2;i++){resetKick(i);actorAt(&player[i],i?17:1,1);player[i].lives=i<partySize?2:0;player[i].alive=i<partySize;player[i].capacity=1;player[i].range=1;}
     for(i=0;i<MAX_BOMBS;i++){bomb[i].active=0;bomb[i].passMask=0;bomb[i].exitMask=0;bomb[i].x=0;bomb[i].y=0;}
     for(i=0;i<5;i++){for(y=0;y<H;y++)for(x=0;x<W;x++)visits[i][y][x]=0;actorAt(&enemy[i],enemyStart[i][0],enemyStart[i][1]);enemy[i].wait=i<2?(u8)(20+i*4):0;enemy[i].dir=(u8)(rng()>>14);}
     oldPad[0]=JOY_readJoypad(JOY_1);oldPad[1]=JOY_readJoypad(JOY_2);
@@ -935,7 +983,8 @@ int main(bool hardReset){
                     else if(endState==7){partySize=menuChoice+1;showCard(campaignStage==1?3:2);}
                 }else if(endState==7&&(pressed&BUTTON_C))showCard(6);
             }else if(endState==3){
-                if(screenTick>=hz*5/2)beginIntro();
+                if(pressed&BUTTON_START)beginIntro();
+                else if(pressed&BUTTON_C)showCard(7);
             }else if(endState==1&&(pressed&(BUTTON_START|BUTTON_B)))showCard(3);
             else if(endState==2&&(pressed&(BUTTON_C|BUTTON_START)))showCard(6);
             oldPad[0]=pad;

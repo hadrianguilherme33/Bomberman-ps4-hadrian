@@ -44,3 +44,9 @@ Universal ground-space AABB contact: player and slime 12x12, skeleton 14x14, cen
 
 ## V0.1.6 — Master Bomberman (Mega Drive)
 Independent of the abandoned SNES branch; native SGDK 320x224. New illustrated five-region world, native title/menu overlays, approved character cels, solo/co-op selection, frame-animated stage introduction with automatic start, strict teammate collision, bomb placement after movement. One existing stage; completion shows the locked next stage (not yet playable), no stage skipping. In-session progress only, no SRAM or password yet. No audio. The build includes native art previews. Emulator verification remains necessary.
+
+## V0.1.7 (Mega Drive)
+- World map waits for a fresh Start press; C returns to player selection. Stage intro then automatically starts the simulation.
+- Letter-by-letter eased descent, double bounce, and staggered spring exit.
+- Deliberate centered kick contact: 100 ms continuous input, 80 px/s slide; fresh direction input kicks a bomb underfoot, continued movement after planting can still leave normally. Punch can target underfoot first, then the facing adjacent tile; punch flight remains 128 px/s.
+- No changes to stage art, enemies, other powers or audio.

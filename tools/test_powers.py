@@ -44,7 +44,7 @@ static void image(int a,int b,int c,int d,int e,int f,int g){}
 f=part("static const s8 dx","static u8 visits")+part("static s16 absv","static void image")+part("static bool blocked","static bool step")+part("static bool overlaps","static u16 playerDeathDuration")+part("static u16 playerDeathDuration","static void drawItem")+part("static void blast","static void controls")
 tests=r'''
 static void reset(void){
- memset(map,0,sizeof map);memset(bomb,0,sizeof bomb);memset(player,0,sizeof player);memset(enemy,0,sizeof enemy);
+ memset(map,0,sizeof map);memset(bomb,0,sizeof bomb);memset(player,0,sizeof player);memset(enemy,0,sizeof enemy);memset(kickIntent,0,sizeof kickIntent);
  memset(items,0,sizeof items);memset(hidden,0,sizeof hidden);memset(flames,0,sizeof flames);memset(links,0,sizeof links);memset(forecast,0,sizeof forecast);
  player[0].capacity=player[0].range=player[1].capacity=player[1].range=1;
  player[0].alive=1;player[0].x=80;player[0].y=80;player[0].lives=2;seconds=180;bombSerial=0;forecastDirty=1;forecastEnabled=0;
@@ -64,7 +64,28 @@ int main(void){
  detonateOldest(0);assert(!bomb[0].active);
  reset();player[0].abilities=POWER(4)|POWER(8);
  bomb[0].active=1;bomb[0].x=6;bomb[0].y=5;bomb[0].fuse=120;
- assert(pixelStep(0,1));assert(pixelStep(0,1));assert(bomb[0].motion==1&&bomb[0].x==7);
+ assert(pixelStep(0,1));assert(!pixelStep(0,1));
+ for(int k=0;k<5;k++){assert(kickInput(0,1,k==0));assert(!bomb[0].motion);}
+ assert(kickInput(0,1,0));assert(bomb[0].motion==1&&bomb[0].x==7);
+ for(int k=0;k<11;k++)moveBomb(&bomb[0]);assert(bomb[0].travel==14);
+ moveBomb(&bomb[0]);assert(bomb[0].x==8&&bomb[0].motion==1);
+ /* All four directions from the top: require a fresh direction and hold. */
+ for(int d=0;d<4;d++){
+  reset();player[0].abilities=POWER(4);assert(putBomb(0));
+  assert(!kickInput(0,d,0));assert(!bomb[0].motion);
+  for(int k=0;k<5;k++){assert(kickInput(0,d,k==0));assert(!bomb[0].motion);}
+  assert(kickInput(0,d,0));assert(bomb[0].motion==1&&bomb[0].x==5+dx[d]&&bomb[0].y==5+dy[d]);
+  reset();player[0].abilities=POWER(5);player[0].dir=d;assert(putBomb(0));punchBomb(0);
+  assert(bomb[0].motion==2&&bomb[0].x==5+3*dx[d]&&bomb[0].y==5+3*dy[d]);
+ }
+ reset();player[0].abilities=POWER(4);bomb[0].active=1;bomb[0].x=6;bomb[0].y=5;
+ player[0].x=81;player[0].y=85;assert(!kickInput(0,1,1));assert(!bomb[0].motion);
+ player[0].y=80;assert(kickInput(0,1,1));assert(kickInput(0,1,0));resetKick(0);
+ for(int k=0;k<5;k++){assert(kickInput(0,1,0));assert(!bomb[0].motion);}
+ assert(kickInput(0,1,0));assert(bomb[0].motion);
+ reset();hz=50;player[0].abilities=POWER(4);assert(putBomb(0));
+ for(int k=0;k<4;k++){assert(kickInput(0,1,k==0));assert(!bomb[0].motion);}
+ assert(kickInput(0,1,0));assert(bomb[0].motion);hz=60;
  reset();player[0].abilities=POWER(4)|POWER(8);bomb[0].active=1;bomb[0].x=6;bomb[0].y=5;map[5][7]=STONE;
  for(int k=0;k<16;k++)assert(pixelStep(0,1));assert(bomb[0].x==6&&!bomb[0].motion);
  reset();player[0].abilities=POWER(5);player[0].dir=1;bomb[0].active=1;bomb[0].x=6;bomb[0].y=5;bomb[0].fuse=120;map[5][7]=STONE;
@@ -93,7 +114,7 @@ int main(void){
  reset();bomb[0].active=1;bomb[0].remote=1;bomb[0].embedded=1;bomb[0].x=6;bomb[0].y=5;
  for(int k=0;k<16;k++)assert(pixelStep(0,1));assert(!putBomb(0));
  reset();hz=50;blast(5,5,0);assert(flames[5][5]==28);hz=60;
- puts("PASS: powers, FIFO, kick priority, 128px/s punch, type replacement, embedded passage and previous regressions");return 0;
+ puts("PASS: powers, kick windup at PAL/NTSC, centered contact, cancellation, underfoot kick/punch in four directions, 80px/s kick, 128px/s punch, prior regressions");return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as d:

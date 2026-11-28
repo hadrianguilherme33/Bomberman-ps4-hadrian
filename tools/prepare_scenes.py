@@ -106,7 +106,7 @@ def overlay(which):
             lettering(im,str(n),y-2,12,(6,14,13) if n==1 else (5,4,4),x,1)
         if which==3:
             lettering(im,"CASTELO ESQUECIDO",191,15,(6,14,13))
-            lettering(im,"FASE 1/5",208,13,(6,5,9))
+            lettering(im,"FASE 1/5  -  START",208,13,(6,5,9))
         else:
             lettering(im,"FASE 1/5 CONCLUIDA",191,15,(6,14,13))
             lettering(im,"FASE 2/5 - EM BREVE",208,13,(6,5,9))
