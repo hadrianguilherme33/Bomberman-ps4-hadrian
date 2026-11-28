@@ -1,7 +1,7 @@
 #include <genesis.h>
 #include "art.h"
 
-/* V0.0.7 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.0.8 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -10,7 +10,9 @@
 #define PLAYERS 2
 #define MONSTERS 5
 #define MAX_BOMBS 4
-#define NSPR (7+MAX_BOMBS)
+#define NSPR (9+MAX_BOMBS)
+#define NEW_PLAYER 740
+#define PLACE_VERT 908
 #define BACK_ART 644
 #define OPEN_DOOR 680
 #define ITEM_ART 696
@@ -34,7 +36,7 @@ static u8 endState,doorOpen,exitPlayer;
 static u16 screenTick;
 static u8 hidden[H][W],items[H][W];
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
-typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat;u16 credit,inv,death;} Actor;
+typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat;u16 credit,inv,death,place;} Actor;
 typedef struct {s16 x,y;u16 fuse;u8 active,passMask,owner,range;} Bomb;
 static Actor player[2], enemy[5];
 static Bomb bomb[MAX_BOMBS];
@@ -72,7 +74,7 @@ static void drawHUD(void){
     {u16 k;for(k=0;k<5;k++)image(BG_A,CLOCK_GLYPH+2*(clock[k]==':'?10:clock[k]-'0'),1,2,3,24+k,1);}
 }
 static void actorAt(Actor *a,s16 x,s16 y){
-    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;
+    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;a->place=0;
 }
 static bool blocked(s16 x,s16 y){
     u16 i;if(!inside(x,y)||map[y][x]!=FLOOR)return TRUE;
@@ -142,6 +144,8 @@ static bool pixelStep(u16 i,u8 d){
     a->x=a->tx=x;a->y=a->ty=y;a->walk=(a->walk+1)&15;
     updateBombPass(i);return TRUE;
 }
+static u16 playerDeathDuration(void){return hz*5/2;}
+static u16 placeDuration(void){return hz/4;}
 static u16 deathDuration(void){return (hz*4)/5;}
 static u16 deathFrame(const Actor *a){
     u16 f=(deathDuration()-a->death)*4/deathDuration();
@@ -160,7 +164,7 @@ static bool dying(void){
 }
 static void killPlayer(u16 i){
     Actor *a=&player[i];if(!a->alive||a->inv)return;
-    a->alive=0;a->moving=0;a->death=deathDuration();{u16 k;for(k=0;k<MAX_BOMBS;k++)bomb[k].passMask&=~(1<<i);}if(a->lives)a->lives--;drawHUD();
+    a->alive=0;a->moving=0;a->death=playerDeathDuration();a->place=0;{u16 k;for(k=0;k<MAX_BOMBS;k++)bomb[k].passMask&=~(1<<i);}if(a->lives)a->lives--;drawHUD();
 }
 static void drawItem(s16 x,s16 y){
     if(items[y][x]&&!flames[y][x])image(BG_A,ITEM_ART+(items[y][x]-1)*4,2,2,3,1+x*2,5+y*2);
@@ -237,7 +241,8 @@ static void controls(void){
             oldPad[i]=pad;continue;
         }
         if(a->inv)a->inv--;
-        if(pressed&(BUTTON_A|BUTTON_B|BUTTON_C))putBomb(i);
+        if(a->place)a->place--;
+        if((pressed&(BUTTON_A|BUTTON_B|BUTTON_C))&&putBomb(i))a->place=placeDuration();
         {
             u8 d=4;
             if(pad&BUTTON_UP)d=0;
@@ -344,15 +349,28 @@ static void render(void){
     u16 i,t;Actor *a;
     for(i=0;i<2;i++){
         a=&player[i];
-        if(a->death)t=PLAYER_DEATH+i*24+deathFrame(a)*6;
-        else{
-            u16 pos=a->walk;
-            if(a->dir==1||a->dir==3)t=72+(a->moving?(pos/4%4)*6:0);
-            else t=60+(a->moving?(pos/4%2)*6:0);
-            if(i)t+=42;
-            if(a->dir==0)t=BACK_ART+i*18+(a->moving?1+pos/4%2:0)*6;
+        bool flip=FALSE,visible=a->alive&&(!a->inv||((a->inv/(hz/10))&1));
+        u16 elapsed=0;
+        if(a->death){
+            u16 f;elapsed=playerDeathDuration()-a->death;
+            f=(elapsed*6)/hz;if(f>4)f=4;
+            t=NEW_PLAYER+(19+f)*6;visible=TRUE;
+        }else if(a->place&&!a->moving){
+            u16 f=(placeDuration()-a->place)*3/placeDuration();
+            if(f>2)f=2;
+            if(a->dir==0||a->dir==2)t=PLACE_VERT+(a->dir==2?18:0)+f*6;
+            else {t=NEW_PLAYER+(16+f)*6;flip=a->dir==3;}
+        }else{
+            u16 f=a->moving?(a->walk/4)%4:0;
+            t=NEW_PLAYER+(a->dir*4+f)*6;
         }
-        sprite(i,X0+a->x,Y0+a->y-8,t,i+1,3,a->dir==3,a->death||(a->alive&&(!a->inv||((a->inv/(hz/10))&1))));
+        sprite(i,X0+a->x,Y0+a->y-8,t,i+1,3,flip,visible);
+        {
+            bool ghost=a->death&&elapsed>=hz*4/5&&elapsed<hz*21/10;
+            u16 rise=ghost?elapsed-hz*4/5:0;
+            u16 f=ghost?rise*4/(hz*13/10):0;if(f>3)f=3;
+            sprite(7+MAX_BOMBS+i,X0+a->x,Y0+a->y-14-(s16)(rise*22/hz),NEW_PLAYER+(24+f)*6,1,3,FALSE,ghost);
+        }
     }
     for(i=0;i<5;i++){
         s16 lift=0;a=&enemy[i];
@@ -415,10 +433,15 @@ static void card(u8 state){
     for(x=8;x<32;x+=2){image(BG_B,16,2,2,0,x,5);image(BG_B,16,2,2,0,x,20);}
     for(y=7;y<20;y+=2){image(BG_B,16,2,2,0,8,y);image(BG_B,16,2,2,0,30,y);}
     if(state==3){
-        VDP_drawText("CASTELO ESQUECIDO",12,9);
-        VDP_drawText("CASTELO 1/5",14,13);
-        VDP_drawText("FASE 1-1",16,16);
-        image(BG_B,20,4,4,0,18,17);
+        VDP_drawText("CASTELO ESQUECIDO",12,7);
+        for(y=9;y<17;y+=2)for(x=10;x<30;x+=2)image(BG_B,16,2,2,0,x,y);
+        image(BG_B,36,2,4,0,11,10);image(BG_B,36,2,4,0,27,10);
+        image(BG_B,50,2,3,0,14,10);image(BG_B,50,2,3,0,24,10);
+        image(BG_B,44,2,3,0,16,12);image(BG_B,44,2,3,0,22,12);
+        image(BG_B,20,4,4,0,18,13);
+        VDP_drawText("CASTELO 1/5",14,18);
+        VDP_drawText("FASE 1-1",16,19);
+        VDP_drawText("START",17,23);
     }else if(state==1){
         for(x=0;x<9;x++)image(BG_A,GAMEOVER_ART+x*4,2,2,3,11+x*2,10);
         image(BG_B,PLAYER_DEATH+18,2,3,1,16,14);

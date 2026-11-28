@@ -250,6 +250,23 @@ for char in "GAME OVER":
         for x,ch in enumerate(row):
             if ch=="1":box(start,2,3+x*2,1+y*2,5+x*2,3+y*2,14 if y<4 else 13)
 assert len(data)//32==740
+# Approved V0.0.8 sheet: 28 cels, native 16x24, column-major SGDK.
+# Shared geometry and color indices; player palettes provide blue and red.
+approved=base64.b64decode(Path("assets/players-v008.b64").read_text())
+approved=zlib.decompress(approved)
+assert len(approved)==28*192
+assert len(data)//32==740
+data.extend(approved)
+assert len(data)//32==908
+# Derived directional bomb placement: compress only the approved front/back poses.
+for direction in (0,2):
+    src=pixels(740+direction*24,3)
+    for height in (22,19,22):
+        start=new_sprite(3)
+        for y in range(height):
+            for x in range(16):
+                put(start,3,x,24-height+y,src[y*24//height][x])
+assert len(data)//32==944
 # Keep all fourteen original item icons in the ROM; effects are reserved for later.
 words=struct.unpack(">"+"I"*(len(data)//4),data)
 s="#pragma once\nstatic const u16 art_pal[4][16]={\n"+",\n".join("{"+",".join(map(str,p))+"}" for p in palettes)+"\n};\n"
