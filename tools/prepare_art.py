@@ -4,6 +4,11 @@ from pathlib import Path
 data=bytearray(zlib.decompress(base64.b64decode(Path("assets/packed.b64").read_text())))
 assert len(data)==12480
 palettes=[[0,514,1060,2118,2120,2666,2698,3244,3822,38,72,618,654,1230,524,3138],[0,514,1604,2150,3242,3822,2766,1164,584,1568,2624,3680,3746,3782,3276,718],[0,514,1604,2150,3242,3822,2766,1164,584,518,522,1038,1614,2702,3276,718],[0,546,1092,1638,2730,3822,64,128,194,742,2284,14,78,142,718,2286]]
+# Mega Drive BGR 0x0BGR, even nibble intensity. Neutral stone and earthy wood.
+palettes[0]=[0,0x222,0x444,0x666,0x666,0x888,0xaaa,0xccc,0xeee,
+             0x024,0x046,0x068,0x28a,0x48c,0x20c,0xc42]
+# Preserve player colors and skeleton palette. Match dark panel background.
+palettes[1][1]=palettes[2][1]=0x222
 def getpixel(start,h,x,y):
     offset=(start+(x//8)*h+y//8)*32+(y%8)*4+(x%8)//2
     return (data[offset]>>(4 if x%2==0 else 0))&15
@@ -24,34 +29,39 @@ def paint(start,h,rows,legend):
 def box(start,h,x0,y0,x1,y1,c):
     for y in range(y0,y1):
         for x in range(x0,x1):setpixel(start,h,x,y,c)
-# Floor: broad stone slabs, restrained highlights, staggered joints.
+# Stone floor: individual broad irregular flagstones, tiny chips and subtle shading.
 for start in (0,4):
     for y in range(16):
         for x in range(16):
-            seam=(y in (0,8) or (x+(4 if y>=8 else 0)+(4 if start==4 else 0))%8==0)
+            seam=(y==0 or y==8 or (x+(5 if y>=8 else 0)+(3 if start==4 else 0))%16==0)
             c=2 if seam else 3
-            if not seam and (y in (1,9)):c=4
-            elif not seam and (x*13+y*7+start)%31==0:c=4
+            if not seam and (y in (1,9) or (x*7+y*13+start)%41==0):c=5 if y in (1,9) and x%5==1 else 4
+            if not seam and (y in (7,15) or (x*11+y*5+start)%29==0):c=2
             setpixel(start,2,x,y,c)
-# Solid stone block, strong bevel and no noisy dither.
+# Massive carved gray block: silhouette, top bevel, dark foot and chipped edges.
 for y in range(16):
     for x in range(16):
-        c=3
-        if y>=13 or x>=14:c=2
-        elif x==0 or y==0:c=7
-        elif x==1 or y==1:c=6
-        elif y==7 or (x==8 and y<7) or (x==5 and y>7):c=2
-        elif y in (2,8):c=5
+        c=5
+        if y>=14 or x>=15 or (y==0 and x in (0,15)):c=2
+        elif x==0 or y==0:c=6
+        elif x==1 or y==1:c=7
+        elif y==13 or x==14:c=3
+        elif y==6 and 2<=x<=10:c=4
+        elif (x,y) in ((10,7),(11,8),(11,9),(12,10),(3,11),(4,11),(5,12)):c=3
+        elif (x*11+y*7)%23==0:c=6
         setpixel(8,2,x,y,c)
-# Wooden crate, independent dark contour and clear diagonal braces.
+# Brown timber planks with grain, heavy frame, diagonal cross and dark shadow.
 for y in range(16):
     for x in range(16):
         if x in (0,15) or y in (0,15):c=9
-        elif y in (1,2) or x in (1,2):c=13
+        elif y==1 or x==1:c=12
         elif x in (13,14) or y in (13,14):c=10
-        elif abs(x-y)<=1 or abs(x+y-15)<=1:c=13 if (x+y)%3 else 12
-        elif y in (5,10):c=10
+        elif y==2 or x==2:c=11
+        elif abs(x-y)<=1 or abs(x+y-15)<=1:c=12 if (x+y)%4 else 11
+        elif y in (5,10):c=9
+        elif (x*3+y*5)%13==0:c=10
         else:c=11
+        if (x,y) in ((2,2),(12,2),(2,12),(12,12)):c=9
         setpixel(12,2,x,y,c)
 # Hand drawn rounded bomb body 14-16 px wide; fuse is anchored on top.
 # All five stages share silhouette and center, no neighbouring crop pixels.
@@ -70,19 +80,31 @@ for frame in range(5):
             setpixel(start,2,x,y,c)
     for x,y,c in [(8,3,4),(8,2,4),(9,1,4),(10,1,4),(11,1,12),(11,0,14),(12,1,15),(11,2,14),(10,0,13)]:
         setpixel(start,2,x,y,c)
-# Four native slime poses, matching ground contact, green volume and clear eyes.
-for f,(width,height) in enumerate([(14,10),(16,6),(12,13),(13,11)]):
-    start=144+4*f;box(start,2,0,0,16,16,0)
+# Rounded gelatin dome with curved silhouette, two-tone body, specular highlight.
+# Every pose has the same bottom anchor, so deformation does not teleport it.
+def slime_pose(start,width,height):
+    box(start,2,0,0,16,16,0)
     top=16-height
+    def inside(x,y):
+        if not (0<=x<16 and top<=y<16):return False
+        xx=2*x-15
+        yy=y-top
+        # Dome grows from a curved crown to a broad middle, rounds at foot.
+        if yy<height//2:
+            ry=max(1,height//2)
+            return xx*xx*ry*ry+(yy-ry)**2*(width-1)**2 <= (width-1)**2*ry*ry
+        return abs(xx)<=width-1-(2 if y==15 else 0)
     for y in range(top,16):
         for x in range(16):
-            xx=2*x-15;yy=y-top
-            if abs(xx)>width-1 or (yy==0 and abs(xx)>width-6) or (yy==1 and abs(xx)>width-3):continue
-            edge=(y==15 or abs(xx)>=width-2 or yy==0)
-            c=6 if edge else 9 if yy<3 else 8
-            if not edge and 3<=x<=5 and 1<=yy<=2:c=10
-            if x in (5,10) and yy in (height//2,height//2+1):c=1
+            if not inside(x,y):continue
+            edge=not all(inside(x+dx,y+dy) for dx,dy in ((0,1),(0,-1),(1,0),(-1,0)))
+            c=6 if edge else 7 if y>=14 or x>=12 else 8
+            if not edge and y<=top+3:c=9
+            if not edge and 4<=x<=6 and y==top+2:c=10
+            if not edge and x in (5,10) and y in (top+height//2,top+height//2+1):c=1
             setpixel(start,2,x,y,c)
+for f,(width,height) in enumerate([(14,11),(16,7),(12,14),(13,12)]):
+    slime_pose(144+4*f,width,height)
 # Broad connected flame: 12-14px arms with a bright inner core,
 # rounded tips at blocked sides, no seam at connected tile edges.
 for frame in range(2):
@@ -172,6 +194,17 @@ for origin in (60,102):
                 if frame==3 and (x+y)%2==0: continue
                 put(start,3,x,24-height+y,c)
 assert len(data)//32==606
+# Four extra intermediate poses, then 11 clock glyphs (8x16 each).
+for width,height in ((15,9),(12,13),(14,10),(13,11)):
+    start=new_sprite(2);slime_pose(start,width,height)
+assert len(data)//32==622
+digits=["01110/11011/11011/11011/11011/11011/01110","00100/01100/00100/00100/00100/00100/01110","01110/11011/00011/00110/01100/11000/11111","11110/00011/00011/01110/00011/00011/11110","00011/00111/01111/11011/11111/00011/00011","11111/11000/11000/11110/00011/00011/11110","01110/11000/11000/11110/11011/11011/01110","11111/00011/00110/00110/01100/01100/01100","01110/11011/11011/01110/11011/11011/01110","01110/11011/11011/01111/00011/00011/01110","00000/00100/00100/00000/00100/00100/00000"]
+for glyph in digits:
+    start=len(data)//32;data.extend(bytes(64))
+    for y,row in enumerate(glyph.split("/")):
+        for x,ch in enumerate(row):
+            if ch=="1":setpixel(start,2,x+1,y+4,15)
+assert len(data)//32==644
 # Keep all fourteen original item icons in the ROM; effects are reserved for later.
 words=struct.unpack(">"+"I"*(len(data)//4),data)
 s="#pragma once\nstatic const u16 art_pal[4][16]={\n"+",\n".join("{"+",".join(map(str,p))+"}" for p in palettes)+"\n};\n"

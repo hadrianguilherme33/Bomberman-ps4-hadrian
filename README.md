@@ -1,4 +1,4 @@
-# Castelo Esquecido - V0.0.4
+# Castelo Esquecido - V0.0.5
 Mega Drive / Genesis, SGDK, cooperativo local para dois controles.
 Fase 1-1: direcional para andar, A/B/C para bomba (mapear círculo do PS4 para B), Start para voltar com vidas restantes.
 Arte: pixels recortados da folha aprovada, convertidos para tiles de 8x8, quatro paletas de 16 cores. O arquivo assets/packed.b64 guarda os dados gráficos comprimidos sem perda após a conversão. tools/prepare_art.py reconstrói o cabeçalho SGDK e valida o tamanho.
@@ -11,3 +11,6 @@ Velocidades reais PAL/NTSC: jogadores 50 px/s, slime 40 px/s durante salto, esqu
 
 ## V0.0.4
 Controle por pixel, parada ao soltar, alinhamento assistido apenas sob comando, 50 px/s. Patrulha reta ate obstaculo, prefere alternativas a retornar, slime 40 px/s, esqueleto 22.4 px/s. Tiles nativos redesenhados (piso, pedra, caixa, bomba, slime, fogo), HUD e limpeza de pixels isolados. Mantem mapa, vidas, tempo e invulnerabilidade. Sem novas fases ou poderes.
+
+## V0.0.5
+Bomba libera os jogadores inicialmente sobrepostos ate sairem completamente da hitbox de 12px; reentrada bloqueada. IA pondera todas as direcoes disponiveis por visitas e sorteio, reduz retorno imediato; esqueleto 22.4 px/s, slime 20 px/s. Paleta pedra cinza/madeira marrom, slime arredondado com poses intermediarias, cronometro 4px abaixo. Nenhuma nova fase ou poder.
