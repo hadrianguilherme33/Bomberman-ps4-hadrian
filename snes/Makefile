@@ -9,3 +9,5 @@ include $(PVSNESLIB_HOME)/devkitsnes/snes_rules
 .PHONY: all
 all: buildWithSummary
 buildActual: $(OBJS) $(ROMNAME).sfc
+
+.PRECIOUS: %.asm %.ps

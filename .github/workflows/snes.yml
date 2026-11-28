@@ -33,7 +33,14 @@ jobs:
           echo "PVSNESLIB_HOME=$SDK" >> "$GITHUB_ENV"
       - name: Compile native ROM
         run: |
-          make -C snes buildActual
+          if ! make -C snes buildActual; then
+            if [ -f snes/main.asm ]; then
+              echo "Assembler context"
+              nl -ba snes/main.asm | sed -n '12015,12075p'
+              grep -n -E '^[_a-zA-Z][a-zA-Z0-9_]*:' snes/main.asm | tail -60
+            fi
+            exit 1
+          fi
           test -s snes/master-bomberman-v016.sfc
           python3 -c 'from pathlib import Path; p=Path("snes/master-bomberman-v016.sfc"); b=p.read_bytes(); assert len(b)>=131072 and len(b)%32768==0; assert b[0x7fc0:0x7fd5].startswith(b"MASTER BOMBERMAN"), b[0x7fc0:0x7fd5]; print("Verified LoROM header and ROM size:",len(b))'
       - name: Upload SNES ROM and native artwork previews
