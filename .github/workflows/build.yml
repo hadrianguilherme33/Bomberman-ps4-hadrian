@@ -33,6 +33,11 @@ jobs:
         run: |
           test -s out/rom.bin
           python3 -c 'from pathlib import Path; b=Path("out/rom.bin").read_bytes(); assert len(b)>65536 and b[0x100:0x104]==b"SEGA"; print("Mega Drive header and ROM bytes:",len(b))'
+      - name: Smoke test actual Mega Drive ROM in Genesis Plus GX
+        run: |
+          curl -fL --retry 2 https://buildbot.libretro.com/nightly/linux/x86_64/latest/genesis_plus_gx_libretro.so.zip -o /tmp/genesis.zip
+          unzip -qo /tmp/genesis.zip -d /tmp/genesis
+          python3 tools/test_emulator.py /tmp/genesis/genesis_plus_gx_libretro.so
       - name: Upload compiled ROM
         uses: actions/upload-artifact@v4
         with:
