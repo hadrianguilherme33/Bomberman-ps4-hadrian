@@ -205,6 +205,61 @@ for glyph in digits:
         for x,ch in enumerate(row):
             if ch=="1":setpixel(start,2,x+1,y+4,15)
 assert len(data)//32==644
+# Additional art only; all 644 previous tiles remain unchanged.
+# Rear view: same helmet, pompom, boots and palette as the front.
+for player in range(2):
+    for frame in range(3):
+        start=new_sprite(3)
+        # outline and helmet with no face visible
+        for y in range(4,16):
+            for x in range(2,14):
+                if (y in (4,15) and x in (2,3,12,13)):continue
+                c=2 if x in (2,13) or y in (4,15) else 4 if x in (3,12) or y>=13 else 5
+                put(start,3,x,y,c)
+        for x,y,c in [(7,0,11),(8,0,11),(6,1,10),(7,1,12),(8,1,12),(9,1,10),(7,2,11),(8,2,11),(7,3,3),(8,3,3)]:
+            put(start,3,x,y,c)
+        for y in range(16,21):
+            for x in range(4,12):put(start,3,x,y,10 if x in (4,11) else 11)
+        for x in (2,3,12,13):
+            for y in (17,18,19):put(start,3,x,y,4 if y==17 else 5)
+        for side in (0,1):
+            top=21-(1 if frame==side+1 else 0)
+            for y in range(top,24-(1 if frame==side+1 else 0)):
+                for x in range(3+side*6,7+side*6):put(start,3,x,y,10 if y==top else 11)
+assert len(data)//32==680
+# Open the existing arch without altering the surrounding stonework.
+start=len(data)//32
+data.extend(data[20*32:36*32])
+for y in range(7,32):
+    for x in range(9,23):
+        if y<10 and (x<11 or x>20):continue
+        setpixel(start,4,x,y,1 if x in (9,22) else 0)
+assert len(data)//32==696
+# Two original-style power icons with a dark outlined square.
+for item in (1,2):
+    start=new_sprite(2)
+    for y in range(1,15):
+        for x in range(1,15):
+            setpixel(start,2,x,y,4 if x in (1,14) or y in (1,14) else 1)
+    if item==1:
+        for y in range(4,13):
+            for x in range(3,12):
+                if (x-7)**2+(y-8)**2<=18:setpixel(start,2,x,y,3 if x<7 and y<8 else 2)
+        for x,y,c in ((8,4,4),(9,3,14),(10,3,15),(11,2,13),(11,3,14),(12,3,14)):setpixel(start,2,x,y,c)
+    else:
+        for y in range(3,13):
+            for x in range(3,13):
+                w=min(4,(y-2)//2+1)
+                if abs(x-8)<=w:setpixel(start,2,x,y,12 if abs(x-8)==w else 14 if abs(x-8)>1 else 15)
+assert len(data)//32==704
+# Original large Game Over lettering, drawn in native pixels.
+font={"G":["01110","11001","11000","11011","11001","11001","01110"],"A":["01110","11011","11011","11111","11011","11011","11011"],"M":["11011","11111","11111","11011","11011","11011","11011"],"E":["11111","11000","11000","11110","11000","11000","11111"],"O":["01110","11011","11011","11011","11011","11011","01110"],"V":["11011","11011","11011","11011","11011","01010","00100"],"R":["11110","11011","11011","11110","11100","11010","11011"]," ":["00000"]*7}
+for char in "GAME OVER":
+    start=new_sprite(2)
+    for y,row in enumerate(font[char]):
+        for x,ch in enumerate(row):
+            if ch=="1":box(start,2,3+x*2,1+y*2,5+x*2,3+y*2,14 if y<4 else 13)
+assert len(data)//32==740
 # Keep all fourteen original item icons in the ROM; effects are reserved for later.
 words=struct.unpack(">"+"I"*(len(data)//4),data)
 s="#pragma once\nstatic const u16 art_pal[4][16]={\n"+",\n".join("{"+",".join(map(str,p))+"}" for p in palettes)+"\n};\n"

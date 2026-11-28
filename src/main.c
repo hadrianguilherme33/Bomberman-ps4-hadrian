@@ -1,7 +1,7 @@
 #include <genesis.h>
 #include "art.h"
 
-/* V0.0.5 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.0.6 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -9,7 +9,13 @@
 #define BASE TILE_USER_INDEX
 #define PLAYERS 2
 #define MONSTERS 5
-#define NSPR 9
+#define MAX_BOMBS 4
+#define NSPR (7+MAX_BOMBS)
+#define BACK_ART 644
+#define OPEN_DOOR 680
+#define ITEM_ART 696
+#define GAMEOVER_ART 704
+#define FUSE_SECONDS 2
 #define FLOOR 0
 #define STONE 1
 #define CRATE 2
@@ -17,19 +23,21 @@
 #define SLIME_DEATH 518
 #define SKELETON_DEATH 534
 #define PLAYER_DEATH 558
-#define PLAYER_SPEED 50
+#define PLAYER_SPEED 60
 #define SLIME_SPEED 20
 #define SLIME_EXTRA 606
 #define CLOCK_GLYPH 622
 #define SKELETON_SPEED 224 /* tenths of a pixel per second */
 static u8 map[H][W], flames[H][W], links[H][W];
 static u16 frames, seconds, hz, secondTick, seed=0x5a17;
-static u8 endState;
+static u8 endState,doorOpen,exitPlayer;
+static u16 screenTick;
+static u8 hidden[H][W],items[H][W];
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
-typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,walk;u16 credit,inv,death;} Actor;
-typedef struct {s16 x,y;u16 fuse;u8 active,passMask;} Bomb;
+typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat;u16 credit,inv,death;} Actor;
+typedef struct {s16 x,y;u16 fuse;u8 active,passMask,owner,range;} Bomb;
 static Actor player[2], enemy[5];
-static Bomb bomb[2];
+static Bomb bomb[MAX_BOMBS];
 static u8 visits[MONSTERS][H][W];
 static u16 oldPad[2];
 static const u8 crates[][2]={{3,1},{4,1},{7,1},{11,1},{14,1},{15,1},{3,2},{7,2},{11,2},{15,2},{2,3},{3,3},{7,3},{10,3},{11,3},{15,3},{16,3},{5,4},{9,4},{13,4},{3,5},{4,5},{7,5},{8,5},{11,5},{15,5},{16,5},{1,6},{7,6},{11,6},{17,6},{2,7},{3,7},{9,7},{10,7},{13,7},{15,7},{16,7},{3,8},{7,8},{11,8},{15,8},{4,9},{5,9},{12,9},{13,9},{16,9}};
@@ -64,11 +72,11 @@ static void drawHUD(void){
     {u16 k;for(k=0;k<5;k++)image(BG_A,CLOCK_GLYPH+2*(clock[k]==':'?10:clock[k]-'0'),1,2,3,24+k,1);}
 }
 static void actorAt(Actor *a,s16 x,s16 y){
-    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;
+    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;
 }
 static bool blocked(s16 x,s16 y){
     u16 i;if(!inside(x,y)||map[y][x]!=FLOOR)return TRUE;
-    for(i=0;i<2;i++)if(bomb[i].active&&bomb[i].x==x&&bomb[i].y==y)return TRUE;
+    for(i=0;i<MAX_BOMBS;i++)if(bomb[i].active&&bomb[i].x==x&&bomb[i].y==y)return TRUE;
     return FALSE;
 }
 static bool step(Actor *a,u8 d,s16 other){
@@ -101,7 +109,7 @@ static bool canWalk(u16 i,s16 x,s16 y){
     for(ty=(y+2)>>4;ty<=((y+13)>>4);ty++)
         for(tx=(x+2)>>4;tx<=((x+13)>>4);tx++)
             if(!inside(tx,ty)||map[ty][tx]!=FLOOR)return FALSE;
-    for(k=0;k<2;k++)if(bomb[k].active){
+    for(k=0;k<MAX_BOMBS;k++)if(bomb[k].active){
         s16 bx=bomb[k].x*16,by=bomb[k].y*16;
         if(!(bomb[k].passMask&(1<<i))&&overlaps(x,y,bx,by))return FALSE;
     }
@@ -111,7 +119,7 @@ static bool canWalk(u16 i,s16 x,s16 y){
 }
 static void updateBombPass(u16 i){
     u16 k;
-    for(k=0;k<2;k++)if(bomb[k].active&&(bomb[k].passMask&(1<<i))&&
+    for(k=0;k<MAX_BOMBS;k++)if(bomb[k].active&&(bomb[k].passMask&(1<<i))&&
         !overlaps(player[i].x,player[i].y,bomb[k].x*16,bomb[k].y*16))
         bomb[k].passMask&=~(1<<i);
 }
@@ -152,40 +160,70 @@ static bool dying(void){
 }
 static void killPlayer(u16 i){
     Actor *a=&player[i];if(!a->alive||a->inv)return;
-    a->alive=0;a->moving=0;a->death=deathDuration();bomb[0].passMask&=~(1<<i);bomb[1].passMask&=~(1<<i);if(a->lives)a->lives--;drawHUD();
+    a->alive=0;a->moving=0;a->death=deathDuration();{u16 k;for(k=0;k<MAX_BOMBS;k++)bomb[k].passMask&=~(1<<i);}if(a->lives)a->lives--;drawHUD();
+}
+static void drawItem(s16 x,s16 y){
+    if(items[y][x]&&!flames[y][x])image(BG_A,ITEM_ART+(items[y][x]-1)*4,2,2,3,1+x*2,5+y*2);
 }
 static void blast(s16 x,s16 y,u8 mask){
     flames[y][x]=(u8)(hz/2);links[y][x]|=mask;drawFlame(x,y);
 }
 static void explode(u16 i){
-    s16 x,y,nx,ny;u16 d,j;u8 mask=0;
+    s16 x,y,nx,ny;u16 d,j,k;u8 mask=0,reach[4],r;
     if(!bomb[i].active)return;
-    x=bomb[i].x;y=bomb[i].y;bomb[i].active=0;
+    x=bomb[i].x;y=bomb[i].y;r=bomb[i].range;bomb[i].active=0;
+    /* Compute reach before clearing crates or triggering other bombs. */
     for(d=0;d<4;d++){
-        nx=x+dx[d];ny=y+dy[d];
-        if(!inside(nx,ny)||map[ny][nx]==STONE)continue;
-        mask|=1<<d;
-        if(map[ny][nx]==CRATE){map[ny][nx]=FLOOR;drawCell(nx,ny);}
-        blast(nx,ny,1<<((d+2)&3));
-        for(j=0;j<2;j++)if(bomb[j].active&&bomb[j].x==nx&&bomb[j].y==ny)explode(j);
+        reach[d]=0;
+        for(k=1;k<=r;k++){
+            nx=x+dx[d]*k;ny=y+dy[d]*k;
+            if(!inside(nx,ny)||map[ny][nx]==STONE)break;
+            reach[d]=k;
+            if(map[ny][nx]==CRATE)break;
+        }
+        if(reach[d])mask|=1<<d;
     }
     blast(x,y,mask);
+    for(d=0;d<4;d++)for(k=1;k<=reach[d];k++){
+        nx=x+dx[d]*k;ny=y+dy[d]*k;
+        if(map[ny][nx]==CRATE){
+            map[ny][nx]=FLOOR;items[ny][nx]=hidden[ny][nx];hidden[ny][nx]=0;drawCell(nx,ny);
+        }
+        blast(nx,ny,(1<<((d+2)&3))|(k<reach[d]?(1<<d):0));
+        /* Chain reaction is handled by the update pass after all blasts. */
+    }
+    for(j=0;j<MAX_BOMBS;j++)if(bomb[j].active&&flames[bomb[j].y][bomb[j].x])explode(j);
 }
 static void bombsUpdate(void){
-    u16 i; s16 x,y;
+    u16 i;s16 x,y;
     for(y=1;y<H-1;y++)for(x=1;x<W-1;x++)if(flames[y][x]){
-        if(!--flames[y][x]){links[y][x]=0;clearCell(x,y);}
+        if(!--flames[y][x]){links[y][x]=0;clearCell(x,y);drawItem(x,y);}
         else if(frames%5==0)drawFlame(x,y);
     }
-    for(i=0;i<2;i++)if(bomb[i].active){
+    for(i=0;i<MAX_BOMBS;i++)if(bomb[i].active){
         if(flames[bomb[i].y][bomb[i].x]||!--bomb[i].fuse)explode(i);
     }
 }
-static void putBomb(u16 i){
-    s16 x=cx(&player[i]),y=cy(&player[i]);
-    if(bomb[i].active||blocked(x,y)||flames[y][x])return;
-    bomb[i].x=x;bomb[i].y=y;bomb[i].active=1;bomb[i].fuse=hz*3;bomb[i].passMask=0;
-    {u16 j;for(j=0;j<2;j++)if(player[j].alive&&overlaps(player[j].x,player[j].y,x*16,y*16))bomb[i].passMask|=1<<j;}
+static bool putBomb(u16 i){
+    s16 x=cx(&player[i]),y=cy(&player[i]);u16 k,j,used=0,slot=MAX_BOMBS;
+    if(blocked(x,y)||flames[y][x])return FALSE;
+    for(k=0;k<MAX_BOMBS;k++){
+        if(bomb[k].active){if(bomb[k].owner==i)used++;}
+        else if(slot==MAX_BOMBS)slot=k;
+    }
+    if(used>=player[i].capacity||slot==MAX_BOMBS)return FALSE;
+    bomb[slot].x=x;bomb[slot].y=y;bomb[slot].active=1;
+    bomb[slot].owner=i;bomb[slot].range=player[i].range;
+    bomb[slot].fuse=hz*FUSE_SECONDS;bomb[slot].passMask=0;
+    for(j=0;j<2;j++)if(player[j].alive&&overlaps(player[j].x,player[j].y,x*16,y*16))bomb[slot].passMask|=1<<j;
+    return TRUE;
+}
+static void collectItem(u16 i){
+    Actor *a=&player[i];s16 x=cx(a),y=cy(a);u8 item=items[y][x];
+    if(!item||flames[y][x])return;
+    if(item==1)a->capacity++;
+    else if(item==2)a->range++;
+    items[y][x]=0;clearCell(x,y);
 }
 static void controls(void){
     u16 i;
@@ -208,7 +246,8 @@ static void controls(void){
             else if(pad&BUTTON_LEFT)d=3;
             a->moving=0;
             if(d<4){
-                /* A fresh tap starts with one pixel, continuous hold averages 50 px/s. */
+                if(doorOpen&&d==0&&absv(a->x-9*16)<=5&&a->y<=18){exitPlayer=i;endState=4;screenTick=0;oldPad[i]=pad;return;}
+                /* Fresh tap and continuous hold; no tile commitment. */
                 if(!(pad&oldPad[i]&(BUTTON_UP|BUTTON_RIGHT|BUTTON_DOWN|BUTTON_LEFT)))a->credit=hz*10-PLAYER_SPEED*10;
                 a->dir=d;a->credit+=PLAYER_SPEED*10;
                 while(a->credit>=hz*10){
@@ -219,7 +258,7 @@ static void controls(void){
                 if(a->credit||a->moving)a->moving=1;
             }else a->credit=0;
         }
-        oldPad[i]=pad;
+        collectItem(i);oldPad[i]=pad;
     }
 }
 /* Choose from ALL reachable neighbours. Prefer less-visited tiles, with
@@ -234,6 +273,7 @@ static bool chooseEnemy(u16 i){
         if(blocked(nx,ny))continue;
         w=32/(1+visits[i][ny][nx]);
         if(d==((a->dir+2)&3))w=(w+3)/4;
+        if(a->runLeft&&d==a->dir)w*=3;
         if(!w)w=1;
         weights[d]=w;total+=w;
     }
@@ -260,15 +300,32 @@ static void monsters(void){
         if(!a->moving){
             if(a->wait)a->wait--;
             else{
-                if(!chooseEnemy(i))a->wait=8;
+                if(!a->runLeft)a->runLeft=i<2?3:2+((rng()>>5)%3);
+                if(!chooseEnemy(i))a->wait=hz/2;
             }
         }
         if(a->moving){
+            /* A bomb may appear after choosing a destination: retreat to the
+             * previous tile rather than entering it. If both are blocked, wait. */
+            if(blocked(a->tx>>4,a->ty>>4)){
+                s16 sx=a->tx-dx[a->dir]*16,sy=a->ty-dy[a->dir]*16;
+                if(!blocked(sx>>4,sy>>4)){
+                    a->tx=sx;a->ty=sy;a->dir=(a->dir+2)&3;a->retreat=1;
+                }else goto contact;
+            }
             move(a,i<2?SLIME_SPEED*10:SKELETON_SPEED);
-            if(!a->moving){a->wait=i<2?(u8)(hz/5+(rng()>>5)%(hz/6+1)):0;}
+            if(!a->moving){
+                if(a->retreat){a->retreat=0;a->runLeft=0;a->wait=hz/2;}
+                else{
+                    if(a->runLeft)a->runLeft--;
+                    if(!a->runLeft)a->wait=i<2?hz+hz/2:hz;
+                    else a->wait=i<2?hz/10:0;
+                }
+            }
         }
+contact:
         if(flames[cy(a)][cx(a)]){a->alive=0;a->moving=0;a->death=deathDuration();continue;}
-        for(j=0;j<2;j++)if(player[j].alive&&absv(player[j].x-a->x)<10&&absv(player[j].y-a->y)<10)killPlayer(j);
+        for(j=0;j<2;j++)if(player[j].alive&&absv(player[j].x-a->x)<8&&absv(player[j].y-a->y)<8)killPlayer(j);
     }
 }
 static void sprite(u16 i,s16 x,s16 y,u16 tile,u16 p,u8 h,bool flip,bool show){
@@ -282,8 +339,9 @@ static void render(void){
         else{
             u16 pos=a->walk;
             if(a->dir==1||a->dir==3)t=72+(a->moving?(pos/4%4)*6:0);
-            else t=a->dir==0?96:60+(a->moving?(pos/4%2)*6:0);
+            else t=60+(a->moving?(pos/4%2)*6:0);
             if(i)t+=42;
+            if(a->dir==0)t=BACK_ART+i*18+(a->moving?1+pos/4%2:0)*6;
         }
         sprite(i,X0+a->x,Y0+a->y-8,t,i+1,3,a->dir==3,a->death||(a->alive&&(!a->inv||((a->inv/(hz/10))&1))));
     }
@@ -306,8 +364,8 @@ static void render(void){
             sprite(i+2,X0+a->x,Y0+a->y-8,t,3,3,a->dir==3,a->alive||a->death);
         }
     }
-    for(i=0;i<2;i++){
-        u16 progress=0;if(bomb[i].active){u16 age=hz*3-bomb[i].fuse;u16 interval=bomb[i].fuse>hz*2?hz/3:bomb[i].fuse>hz?hz/6:hz/12;progress=(age/interval)%4;if(bomb[i].fuse<hz/3)progress=4;}
+    for(i=0;i<MAX_BOMBS;i++){
+        u16 progress=0;if(bomb[i].active){u16 age=hz*FUSE_SECONDS-bomb[i].fuse;u16 interval=bomb[i].fuse>hz?hz/5:hz/12;progress=(age/interval)%4;if(bomb[i].fuse<hz/3)progress=4;}
         sprite(i+7,X0+bomb[i].x*16,Y0+bomb[i].y*16,178+progress*4,3,2,FALSE,bomb[i].active);
     }
     VDP_updateSprites(NSPR,DMA_QUEUE);
@@ -315,12 +373,18 @@ static void render(void){
 static void startLevel(void){
     u16 x,y,i;
     VDP_clearPlane(BG_A,TRUE);VDP_clearPlane(BG_B,TRUE);
-    frames=0;seconds=180;secondTick=0;endState=0;
+    frames=0;seconds=180;secondTick=0;endState=0;doorOpen=0;
     for(y=0;y<H;y++)for(x=0;x<W;x++){
         map[y][x]=(!inside(x,y)||(!(x&1)&&!(y&1)))?STONE:FLOOR;
-        flames[y][x]=0;links[y][x]=0;
+        flames[y][x]=0;links[y][x]=0;hidden[y][x]=0;items[y][x]=0;
     }
     for(i=0;i<sizeof(crates)/sizeof(crates[0]);i++)if(map[crates[i][1]][crates[i][0]]==FLOOR)map[crates[i][1]][crates[i][0]]=CRATE;
+    /* Four distinct real crates. Seed varies with time spent on the intro. */
+    for(i=0;i<4;i++){
+        do{u16 k=(rng()>>3)%(sizeof(crates)/sizeof(crates[0]));x=crates[k][0];y=crates[k][1];}
+        while(map[y][x]!=CRATE||hidden[y][x]);
+        hidden[y][x]=i<2?1:2;
+    }
     for(y=0;y<H;y++)for(x=0;x<W;x++)drawCell(x,y);
     /* Architectural art above the arena, same source sheet. */
     for(x=1;x<39;x+=2)image(BG_B,16,2,2,0,x,3);
@@ -330,10 +394,43 @@ static void startLevel(void){
     /* The four original HUD panels, adapted to the display resolution. */
     image(BG_B,226,10,3,1,0,0);image(BG_B,256,10,3,2,11,0);
     image(BG_B,286,10,3,0,22,0);image(BG_B,316,6,3,0,34,0);
-    for(i=0;i<2;i++){actorAt(&player[i],i?17:1,1);player[i].lives=2;bomb[i].active=0;bomb[i].passMask=0;bomb[i].x=0;bomb[i].y=0;}
+    for(i=0;i<2;i++){actorAt(&player[i],i?17:1,1);player[i].lives=2;player[i].capacity=1;player[i].range=1;}
+    for(i=0;i<MAX_BOMBS;i++){bomb[i].active=0;bomb[i].passMask=0;bomb[i].x=0;bomb[i].y=0;}
     for(i=0;i<5;i++){for(y=0;y<H;y++)for(x=0;x<W;x++)visits[i][y][x]=0;actorAt(&enemy[i],enemyStart[i][0],enemyStart[i][1]);enemy[i].wait=(u8)(20+i*4);enemy[i].dir=(u8)(rng()>>14);}
     oldPad[0]=JOY_readJoypad(JOY_1);oldPad[1]=JOY_readJoypad(JOY_2);
     drawHUD();
+}
+/* Intermission cards use the game's own graphics, not ripped assets. */
+static void hideSprites(void){
+    u16 i;for(i=0;i<NSPR;i++)sprite(i,-32,-32,0,0,2,FALSE,FALSE);
+    VDP_updateSprites(NSPR,DMA_QUEUE);
+}
+static void card(u8 state){
+    u16 x,y;
+    VDP_clearPlane(BG_A,TRUE);VDP_clearPlane(BG_B,TRUE);hideSprites();
+    for(x=8;x<32;x+=2){image(BG_B,16,2,2,0,x,5);image(BG_B,16,2,2,0,x,20);}
+    for(y=7;y<20;y+=2){image(BG_B,16,2,2,0,8,y);image(BG_B,16,2,2,0,30,y);}
+    if(state==3){
+        VDP_drawText("CASTELO ESQUECIDO",12,9);
+        VDP_drawText("CASTELO 1/5",14,13);
+        VDP_drawText("FASE 1-1",16,16);
+        image(BG_B,20,4,4,0,18,17);
+    }else if(state==1){
+        for(x=0;x<9;x++)image(BG_A,GAMEOVER_ART+x*4,2,2,3,11+x*2,10);
+        image(BG_B,PLAYER_DEATH+18,2,3,1,16,14);
+        image(BG_B,PLAYER_DEATH+42,2,3,2,22,14);
+        VDP_drawText("START - TENTAR DE NOVO",9,18);
+    }else{
+        VDP_drawText("PORTA ATRAVESSADA",11,9);
+        VDP_drawText("FASE 1-1 CONCLUIDA",11,12);
+        VDP_drawText("CASTELO 2/5 - FASE 1-2",9,15);
+        VDP_drawText("EM DESENVOLVIMENTO",11,17);
+        VDP_drawText("START - REINICIAR",11,19);
+    }
+}
+static void showCard(u8 state){
+    endState=state;screenTick=0;card(state);
+    oldPad[0]=JOY_readJoypad(JOY_1)|JOY_readJoypad(JOY_2);
 }
 int main(bool hardReset){
     u16 i,remaining,pad;
@@ -342,28 +439,42 @@ int main(bool hardReset){
     for(i=0;i<4;i++)PAL_setPalette(i,art_pal[i],CPU);
     VDP_loadTileData(art_data,BASE,ART_TILES,DMA);
     VDP_setTextPlane(BG_A);VDP_setTextPalette(PAL1);VDP_setTextPriority(1);
-    hz=SYS_isPAL()?50:60;startLevel();
+    hz=SYS_isPAL()?50:60;showCard(3);
     while(TRUE){
-        if(endState){
+        if(endState==4){
+            Actor *a=&player[exitPlayer];
+            if(screenTick<hz/2){if((screenTick&1)==0)a->y--;a->dir=0;a->moving=1;a->walk=(a->walk+1)&15;screenTick++;render();}
+            else showCard(2);
+        }else if(endState){
             pad=JOY_readJoypad(JOY_1)|JOY_readJoypad(JOY_2);
-            if((pad&BUTTON_START)&&!(oldPad[0]&BUTTON_START)){startLevel();}
+            screenTick++;rng();
+            if(endState==3){
+                if(screenTick>=hz*2||((pad&BUTTON_START)&&!(oldPad[0]&BUTTON_START)))startLevel();
+                else oldPad[0]=pad;
+            }else if((pad&BUTTON_START)&&!(oldPad[0]&BUTTON_START))showCard(3);
             else oldPad[0]=pad;
         }else{
             frames++;
-            tickDeaths();controls();bombsUpdate();monsters();
+            tickDeaths();controls();
+            if(endState==4){render();SYS_doVBlankProcess();continue;}
+            bombsUpdate();monsters();
             for(i=0;i<2;i++)if(player[i].alive&&flames[cy(&player[i])][cx(&player[i])])killPlayer(i);
-            if(++secondTick>=hz){secondTick=0;if(seconds)seconds--;drawHUD();}
-            remaining=0;for(i=0;i<5;i++)remaining+=enemy[i].alive;
-            if(!seconds||(!player[0].lives&&!player[1].lives)){
-                if(!dying())endState=1;
-            }else if(!remaining&&!dying())endState=2;
-            if(endState){
-                VDP_drawText(endState==1?"GAME OVER":"FASE 1-1 CONCLUIDA",endState==1?15:10,12);
-                VDP_drawText("START PARA REINICIAR",10,14);
-                oldPad[0]=JOY_readJoypad(JOY_1)|JOY_readJoypad(JOY_2);
+            if(++secondTick>=hz){
+                secondTick=0;if(seconds)seconds--;
+                if(!seconds){
+                    for(i=0;i<2;i++)if(player[i].alive){player[i].inv=0;killPlayer(i);}
+                    seconds=180;
+                }
+                drawHUD();
             }
+            remaining=0;for(i=0;i<5;i++)remaining+=enemy[i].alive;
+            if(!player[0].lives&&!player[1].lives){if(!dying())showCard(1);}
+            else if(!remaining&&!dying()&&!doorOpen){
+                doorOpen=1;image(BG_B,OPEN_DOOR,4,4,0,18,3);
+            }
+            if(!endState)render();
         }
-        render();SYS_doVBlankProcess();
+        SYS_doVBlankProcess();
     }
     return 0;
 }
