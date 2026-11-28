@@ -54,7 +54,7 @@ int main(void){
  for(int item=1;item<=15;item++){items[5][5]=item;collectItem(0);assert(!items[5][5]);}
  assert(player[0].capacity==2&&player[0].range==2&&player[0].speed==1&&player[0].shield&&player[0].lives==3&&player[0].inv==480&&seconds==210);
  assert(player[1].capacity==1&&player[1].range==1&&!player[1].abilities);
- for(int n=4;n<=10;n++)assert(HAS(&player[0],n));assert(HAS(&player[0],15));
+ for(int n=4;n<=10;n++)if(n!=6)assert(HAS(&player[0],n));assert(!HAS(&player[0],6)&&HAS(&player[0],15));
  reset();player[0].capacity=8;player[0].abilities=POWER(6);
  assert(putBomb(0));player[0].x=128;assert(putBomb(0));
  detonateOldest(0);assert(!bomb[0].active&&bomb[1].active);
@@ -69,7 +69,7 @@ int main(void){
  for(int k=0;k<16;k++)assert(pixelStep(0,1));assert(bomb[0].x==6&&!bomb[0].motion);
  reset();player[0].abilities=POWER(5);player[0].dir=1;bomb[0].active=1;bomb[0].x=6;bomb[0].y=5;bomb[0].fuse=120;map[5][7]=STONE;
  punchBomb(0);assert(bomb[0].motion==2&&bomb[0].x==9&&bomb[0].distance==3);
- for(int k=0;k<30;k++)bombsUpdate();assert(!bomb[0].motion&&bomb[0].x==9&&bomb[0].fuse==90);
+ for(int k=0;k<22;k++)bombsUpdate();assert(bomb[0].motion==2);bombsUpdate();assert(!bomb[0].motion&&bomb[0].x==9&&bomb[0].fuse==97);
  reset();map[5][6]=CRATE;hidden[5][6]=3;map[5][8]=CRATE;
  assert(blastReach(5,5,1,8,0)==1);assert(blastReach(5,5,1,1,1)==2);
  assert(putBomb(0));bomb[0].pierce=1;explode(0);assert(items[5][6]==3&&flames[5][7]&&map[5][8]==CRATE);
@@ -79,7 +79,20 @@ int main(void){
  reset();player[0].shield=1;killPlayer(0);assert(player[0].alive&&!player[0].shield&&player[0].inv==120);
  player[0].inv=0;player[0].abilities=POWER(7);player[0].speed=3;killPlayer(0);assert(!player[0].alive&&!player[0].abilities&&!player[0].speed);
  reset();player[0].abilities=POWER(7);map[5][6]=CRATE;for(int k=0;k<16;k++)assert(pixelStep(0,1));assert(!putBomb(0));
- puts("PASS: 15 real powers, FIFO, kick priority, punch, piercing, burn, prediction, shield, death and crate pass");return 0;
+ reset();player[0].capacity=3;items[5][5]=6;collectItem(0);assert(putBomb(0));
+ for(int k=0;k<16;k++)assert(pixelStep(0,1));
+ for(int k=0;k<16;k++)assert(pixelStep(0,3));
+ assert(bomb[0].remote&&bomb[0].embedded);
+ player[0].x=128;items[5][8]=9;collectItem(0);
+ assert(!HAS(&player[0],6)&&HAS(&player[0],9)&&bomb[0].remote);
+ assert(putBomb(0)&&bomb[1].special&&!bomb[1].remote);
+ player[0].x=176;items[5][11]=6;collectItem(0);
+ assert(!HAS(&player[0],9)&&HAS(&player[0],6)&&bomb[1].special);
+ assert(putBomb(0)&&bomb[2].remote&&!bomb[2].special);
+ detonateOldest(0);assert(!bomb[0].active&&bomb[2].active);
+ reset();bomb[0].active=1;bomb[0].remote=1;bomb[0].embedded=1;bomb[0].x=6;bomb[0].y=5;
+ for(int k=0;k<16;k++)assert(pixelStep(0,1));assert(!putBomb(0));
+ puts("PASS: powers, FIFO, kick priority, 128px/s punch, type replacement, embedded passage and previous regressions");return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as d:

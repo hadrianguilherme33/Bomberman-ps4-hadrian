@@ -27,7 +27,7 @@ defs=part("static const s8 dx","static u16 oldPad")
 helpers=part("static u16 rng","static void image")
 basic=part("static void actorAt","/* Collision uses")
 overlap=part("static bool overlaps","static bool centerInBomb")
-logic=part("static bool enemyReserved","static void sprite")
+logic=part("static s16 bombGroundX","static void explode")+part("static bool enemyReserved","static void sprite")
 stub="static u16 deathDuration(void){return 48;} static void killPlayer(u16 i){player[i].alive=0;}\n"
 tests=r'''
 static void reset(void){
@@ -55,7 +55,22 @@ int main(void){
  bomb[0].active=1;bomb[0].x=6;bomb[0].y=5;bomb[1].active=1;bomb[1].x=5;bomb[1].y=5;
  s16 x=enemy[2].x;for(int t=0;t<10;t++){monsters();assert(enemy[2].x==x&&enemy[2].paused&&enemy[2].dir==1);}
  bomb[1].active=0;for(int t=0;t<60&&enemy[2].moving;t++)monsters();assert(enemy[2].x==80&&!enemy[2].moving);
- puts("PASS: reserved paths, head-on, jump timing, landing, two bombs, blocked animation and retreat");return 0;
+ reset();actorAt(&enemy[0],5,5);actorAt(&player[0],7,5);u8 d=0;
+ assert(enemyPath(0,7,5,2,false,&d)==2&&d==1);
+ assert(enemyPath(0,8,5,2,false,&d)==-1);
+ map[5][6]=STONE;assert(enemyPath(0,7,5,2,false,&d)==-1);
+ assert(enemyPath(0,7,5,4,false,&d)==4&&d!=1);
+ reset();actorAt(&enemy[0],5,5);actorAt(&player[0],8,5);
+ enemy[0].track=0;assert(!trackEnemy(0,false));
+ reset();actorAt(&enemy[2],5,5);actorAt(&player[0],9,5);actorAt(&player[1],5,7);
+ enemy[2].track=1;assert(trackEnemy(2,false)&&enemy[2].dir==2&&enemy[2].targetY==7);
+ reset();actorAt(&enemy[0],5,5);actorAt(&player[0],7,5);enemy[0].track=1;
+ assert(trackEnemy(0,false)&&enemy[0].dir==1&&enemy[0].track==60);
+ reset();actorAt(&enemy[2],5,5);enemy[2].track=60;enemy[2].targetX=7;enemy[2].targetY=5;
+ assert(trackEnemy(2,false)&&enemy[2].dir==1);
+ reset();actorAt(&enemy[2],5,5);bomb[0].active=1;bomb[0].x=7;bomb[0].y=5;bomb[0].range=2;bomb[0].fuse=30;
+ buildEnemyDanger();assert(enemyDanger[5][5]);assert(escapeDanger(2)&&enemy[2].dir!=1&&enemy[2].dir!=3);
+ puts("PASS: reservations, original movement, bounded radar, obstacle routing, nearest player, memory and danger");return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as d:

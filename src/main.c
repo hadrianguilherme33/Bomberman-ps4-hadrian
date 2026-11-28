@@ -1,7 +1,7 @@
 #include <genesis.h>
 #include "art.h"
 
-/* V0.1.2 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.1.3 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -45,8 +45,8 @@ static u16 screenTick;
 static u8 hidden[H][W],items[H][W],forecast[H][W];
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
 #define POWER(n) (1U<<(n))
-typedef struct {s16 x,y,tx,ty,sx,sy;u8 jump,paused,dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat,speed,shield;u16 credit,inv,death,abilities;} Actor;
-typedef struct {s16 x,y,fromx,fromy;u16 fuse,age,travel,credit;u8 active,passMask,exitMask,owner,range,remote,special,pierce,motion,dir,distance;} Bomb;
+typedef struct {s16 x,y,tx,ty,sx,sy;u8 jump,paused,dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat,speed,shield;u16 credit,inv,death,abilities,track,think;u8 targetX,targetY;} Actor;
+typedef struct {s16 x,y,fromx,fromy;u16 fuse,age,travel,credit;u8 active,passMask,exitMask,owner,range,remote,special,pierce,motion,dir,distance,embedded;} Bomb;
 static u16 bombSerial;
 #define HAS(a,n) ((a)->abilities&POWER(n))
 static Actor player[2], enemy[5];
@@ -85,7 +85,7 @@ static void drawHUD(void){
     {u16 k;for(k=0;k<5;k++)image(BG_A,CLOCK_GLYPH+2*(clock[k]==':'?10:clock[k]-'0'),1,2,3,24+k,1);}
 }
 static void actorAt(Actor *a,s16 x,s16 y){
-    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;a->jump=0;a->paused=0;a->sx=a->x;a->sy=a->y;a->speed=0;a->shield=0;a->abilities=0;
+    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;a->jump=0;a->paused=0;a->sx=a->x;a->sy=a->y;a->speed=0;a->shield=0;a->abilities=0;a->track=0;a->think=0;a->targetX=0;a->targetY=0;
 }
 static bool blocked(s16 x,s16 y){
     u16 i;if(!inside(x,y)||map[y][x]!=FLOOR)return TRUE;
@@ -134,7 +134,7 @@ static bool canWalk(u16 i,s16 x,s16 y){
     for(k=0;k<MAX_BOMBS;k++)if(bomb[k].active){
         Bomb *q=&bomb[k];
         if(!overlaps(x,y,q->x*16,q->y*16))continue;
-        if(HAS(a,8))continue;
+        if(q->embedded||q->remote||HAS(a,8))continue;
         if(!(q->passMask&bit))return FALSE;
         if((q->exitMask&bit)&&centerInBomb(x,y,q))return FALSE;
     }
@@ -166,7 +166,7 @@ static void moveBombTo(Bomb *q,s16 x,s16 y,u8 d,u8 motion,u8 distance){
 }
 static bool kickBomb(Bomb *q,u8 d){
     s16 x=q->x+dx[d],y=q->y+dy[d];
-    if(q->remote||q->motion||!bombDestination(x,y))return FALSE;
+    if(q->embedded||q->remote||q->motion||!bombDestination(x,y))return FALSE;
     moveBombTo(q,x,y,d,1,1);return TRUE;
 }
 static void punchBomb(u16 i){
@@ -175,7 +175,7 @@ static void punchBomb(u16 i){
     if(!HAS(a,5))return;
     for(j=0;j<MAX_BOMBS;j++){
         Bomb *q=&bomb[j];u16 k;
-        if(!q->active||q->remote||q->motion||q->x!=x||q->y!=y)continue;
+        if(!q->active||q->embedded||q->remote||q->motion||q->x!=x||q->y!=y)continue;
         /* First valid landing at least three cells beyond the bomb. No wrapping. */
         for(k=3;k<W;k++){
             s16 nx=x+dx[d]*k,ny=y+dy[d]*k;
@@ -308,7 +308,7 @@ static void moveBomb(Bomb *q){
     u16 total,unit=hz;
     if(!q->motion)return;
     total=q->distance*16;
-    q->credit+=q->motion==1?128:160;
+    q->credit+=128;
     while(q->credit>=unit&&q->travel<total){q->credit-=unit;q->travel++;}
     if(q->travel>=total){
         u8 old=q->motion,d=q->dir;
@@ -359,7 +359,7 @@ static bool putBomb(u16 i){
     bomb[slot].x=x;bomb[slot].y=y;bomb[slot].active=1;
     bomb[slot].owner=i;bomb[slot].special=HAS(&player[i],9)&&!hasP;
     bomb[slot].range=bomb[slot].special?W:player[i].range;
-    bomb[slot].remote=!!HAS(&player[i],6);bomb[slot].pierce=!!HAS(&player[i],10);
+    bomb[slot].remote=!!HAS(&player[i],6);bomb[slot].embedded=bomb[slot].remote;bomb[slot].pierce=!!HAS(&player[i],10);
     bomb[slot].age=++bombSerial;bomb[slot].motion=0;bomb[slot].travel=0;bomb[slot].credit=0;
     bomb[slot].fuse=hz*FUSE_SECONDS;bomb[slot].passMask=0;bomb[slot].exitMask=0;
     for(j=0;j<2;j++)if(player[j].alive&&overlaps(player[j].x,player[j].y,x*16,y*16)){
@@ -375,7 +375,9 @@ static void collectItem(u16 i){
         case 1:if(a->capacity<8)a->capacity++;break;
         case 2:if(a->range<8)a->range++;break;
         case 3:if(a->speed<5)a->speed++;break;
-        case 4:case 5:case 6:case 7:case 8:case 9:case 10:case 15:a->abilities|=POWER(item);break;
+        case 4:case 5:case 7:case 8:case 10:case 15:a->abilities|=POWER(item);break;
+        case 6:a->abilities=(a->abilities&~POWER(9))|POWER(6);break;
+        case 9:a->abilities=(a->abilities&~POWER(6))|POWER(9);break;
         case 11:a->shield=1;break;
         case 12:if(a->lives<9)a->lives++;drawHUD();break;
         case 13:if(a->inv<hz*8)a->inv=hz*8;break;
@@ -467,25 +469,98 @@ static bool slimeEscape(u16 i){
     for(k=0;k<4;k++){d=(first+k)&3;if(enemyStep(i,d,2))return TRUE;}
     return FALSE;
 }
-/* Choose from ALL reachable neighbours. Prefer less-visited tiles, with
- * a random weight and a soft penalty for immediate reversal. No hunting. */
-static bool chooseEnemy(u16 i){
+/* Level 1-1: per-species radar, engagement probability and memory seconds.
+ * A bounded BFS uses reachable tiles, not Euclidean distance through walls.
+ * All moves still use the original reservation and animation functions. */
+static const u8 radarRadius[2]={2,4},radarChance[2]={45,80},radarMemory[2]={1,3},dangerChance[2]={20,55};
+static u8 enemyDanger[H][W];
+static void buildEnemyDanger(void){
+    s16 x,y;u16 i,d,k;u8 reach;
+    for(y=0;y<H;y++)for(x=0;x<W;x++)enemyDanger[y][x]=flames[y][x]?1:0;
+    for(i=0;i<MAX_BOMBS;i++){
+        Bomb *q=&bomb[i];
+        if(!q->active||q->remote||q->fuse>hz)continue;
+        x=bombGroundX(q);y=bombGroundY(q);enemyDanger[y][x]=1;
+        for(d=0;d<4;d++){
+            reach=blastReach(x,y,d,q->range,q->pierce);
+            for(k=1;k<=reach;k++)enemyDanger[y+dy[d]*k][x+dx[d]*k]=1;
+        }
+    }
+}
+/* Breadth-first search with first-direction propagation, maximum six steps.
+ * A single queue of tile IDs is safe: each tile is enqueued at most once. */
+static s16 enemyPath(u16 i,s16 gx,s16 gy,u8 limit,bool avoid,u8 *out){
+    Actor *a=&enemy[i];u8 distance[H][W],first[H][W],queue[W*H];
+    u16 head=0,tail=0; s16 x=a->x>>4,y=a->y>>4,nx,ny;u8 d,k,order=a->dir;
+    if(!inside(gx,gy)||!inside(x,y))return -1;
+    if(x==gx&&y==gy)return 0;
+    for(ny=0;ny<H;ny++)for(nx=0;nx<W;nx++)distance[ny][nx]=255;
+    distance[y][x]=0;queue[tail++]=y*W+x;
+    while(head<tail){
+        u8 id=queue[head++];x=id%W;y=id/W;
+        if(distance[y][x]>=limit)continue;
+        for(k=0;k<4;k++){
+            d=(order+k)&3;nx=x+dx[d];ny=y+dy[d];
+            if(!inside(nx,ny)||distance[ny][nx]!=255||enemyBlocked(i,nx,ny))continue;
+            if(avoid&&enemyDanger[ny][nx])continue;
+            distance[ny][nx]=distance[y][x]+1;
+            first[ny][nx]=distance[y][x]?first[y][x]:d;
+            if(nx==gx&&ny==gy){*out=first[ny][nx];return distance[ny][nx];}
+            queue[tail++]=ny*W+nx;
+        }
+    }
+    return -1;
+}
+static bool trackEnemy(u16 i,bool avoid){
+    Actor *a=&enemy[i];u8 type=i>=2,dir=0,bestDir=0,best=255,p; s16 n;
+    s16 bx=0,by=0;
+    for(p=0;p<2;p++)if(player[p].alive){
+        s16 gx=cx(&player[p]),gy=cy(&player[p]);
+        if(absv(gx-(a->x>>4))+absv(gy-(a->y>>4))>radarRadius[type])continue;
+        n=enemyPath(i,gx,gy,radarRadius[type],avoid,&dir);
+        if(n>0&&n<best){best=n;bestDir=dir;bx=gx;by=gy;}
+    }
+    if(best!=255){
+        /* Roll once per encounter, not once per frame when trapped. */
+        if(a->track||(!a->think&&((rng()>>7)%100)<radarChance[type])){
+            a->track=hz*radarMemory[type];a->think=0;a->targetX=bx;a->targetY=by;
+            return enemyStep(i,bestDir,1);
+        }
+        if(!a->think)a->think=hz;
+    }
+    if(a->track){
+        n=enemyPath(i,a->targetX,a->targetY,radarRadius[type]+2,avoid,&dir);
+        if(n>0)return enemyStep(i,dir,1);
+        a->track=0;
+    }
+    return FALSE;
+}
+static bool escapeDanger(u16 i){
+    Actor *a=&enemy[i];s16 x=a->x>>4,y=a->y>>4;u8 d,k;
+    if(!enemyDanger[y][x])return FALSE;
+    for(k=0;k<4;k++){d=(a->dir+k)&3;
+        if(!enemyBlocked(i,x+dx[d],y+dy[d])&&!enemyDanger[y+dy[d]][x+dx[d]])return enemyStep(i,d,1);
+    }
+    return FALSE;
+}
+/* Retain old patrol behavior when the local radar has no target. */
+static bool patrolEnemy(u16 i,bool avoid){
     Actor *a=&enemy[i];
     s16 x=a->x>>4,y=a->y>>4,nx,ny;
     u16 weights[4],total=0,roll,w,k;
     u8 d;
     if(i>=2){
         u8 forward=a->dir,reverse=(forward+2)&3,side=(forward+1)&3,other=(forward+3)&3;
-        if(!enemyBlocked(i,x+dx[forward],y+dy[forward]))return enemyStep(i,forward,1);
+        if(!enemyBlocked(i,x+dx[forward],y+dy[forward])&&(!avoid||!enemyDanger[y+dy[forward]][x+dx[forward]]))return enemyStep(i,forward,1);
         if(rng()&0x100){u8 tmp=side;side=other;other=tmp;}
-        if(!enemyBlocked(i,x+dx[side],y+dy[side]))return enemyStep(i,side,1);
-        if(!enemyBlocked(i,x+dx[other],y+dy[other]))return enemyStep(i,other,1);
-        if(!enemyBlocked(i,x+dx[reverse],y+dy[reverse]))return enemyStep(i,reverse,1);
+        if(!enemyBlocked(i,x+dx[side],y+dy[side])&&(!avoid||!enemyDanger[y+dy[side]][x+dx[side]]))return enemyStep(i,side,1);
+        if(!enemyBlocked(i,x+dx[other],y+dy[other])&&(!avoid||!enemyDanger[y+dy[other]][x+dx[other]]))return enemyStep(i,other,1);
+        if(!enemyBlocked(i,x+dx[reverse],y+dy[reverse])&&(!avoid||!enemyDanger[y+dy[reverse]][x+dx[reverse]]))return enemyStep(i,reverse,1);
         return FALSE;
     }
     for(d=0;d<4;d++){
         nx=x+dx[d];ny=y+dy[d];weights[d]=0;
-        if(enemyBlocked(i,nx,ny))continue;
+        if(enemyBlocked(i,nx,ny)||(avoid&&enemyDanger[ny][nx]))continue;
         w=32/(1+visits[i][ny][nx]);
         if(d==((a->dir+2)&3))w=(w+3)/4;
         if(a->runLeft&&d==a->dir)w*=3;
@@ -508,13 +583,23 @@ static bool chooseEnemy(u16 i){
     }
     return FALSE;
 }
+static bool chooseEnemy(u16 i){
+    bool avoid=((rng()>>7)%100)<dangerChance[i>=2];
+    if(avoid&&escapeDanger(i))return TRUE;
+    if(trackEnemy(i,avoid))return TRUE;
+    if(patrolEnemy(i,avoid))return TRUE;
+    return avoid&&patrolEnemy(i,FALSE);
+}
 static void monsters(void){
-    u16 i,j;
+    u16 i,j;bool dangerReady=FALSE;
     for(i=0;i<MONSTERS;i++){
         Actor *a=&enemy[i];if(!a->alive)continue;
+        if(a->track)a->track--;
+        if(a->think)a->think--;
         if(!a->moving){
             if(a->wait)a->wait--;
             else{
+                if(!dangerReady){buildEnemyDanger();dangerReady=TRUE;}
                 if(!a->runLeft)a->runLeft=i<2?3:2+((rng()>>5)%3);
                 if(!chooseEnemy(i)&&!slimeEscape(i)){a->paused=1;a->wait=i<2?hz/2:1;a->credit=0;}
             }
@@ -604,7 +689,7 @@ static void render(void){
                 x=q->fromx*16+dx[q->dir]*(s16)q->travel;y=q->fromy*16+dy[q->dir]*(s16)q->travel;
                 if(q->motion==2){s16 length=q->distance*16,pos=(u16)(q->travel*16/length);lift=pos*(16-pos)*18/64;}
             }
-            if(q->remote){tile=REMOTE_ART+((frames/(hz/4))&1)*4;pal=3;}
+            if(q->embedded||q->remote){tile=REMOTE_ART+((frames/(hz/4))&1)*4;pal=3;}
             else{
                 u16 age=hz*FUSE_SECONDS-q->fuse,interval=q->fuse>hz?hz/5:hz/12;
                 progress=(age/interval)%4;if(q->fuse<hz/3)progress=3+(age/(hz/15))%2;
