@@ -1,7 +1,7 @@
 #include <genesis.h>
 #include "art.h"
 
-/* V0.0.2 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.0.3 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -14,11 +14,17 @@
 #define STONE 1
 #define CRATE 2
 #define FIREBASE 390
+#define SLIME_DEATH 518
+#define SKELETON_DEATH 534
+#define PLAYER_DEATH 558
+#define PLAYER_SPEED 50
+#define SLIME_SPEED 40
+#define SKELETON_SPEED 32
 static u8 map[H][W], flames[H][W], links[H][W];
 static u16 frames, seconds, hz, secondTick, seed=0x5a17;
 static u8 endState;
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
-typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,inv;} Actor;
+typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,credit;u16 inv,death;} Actor;
 typedef struct {s16 x,y;u16 fuse;u8 active;} Bomb;
 static Actor player[2], enemy[5];
 static Bomb bomb[2];
@@ -55,7 +61,7 @@ static void drawHUD(void){
     VDP_drawText(clock,24,1);
 }
 static void actorAt(Actor *a,s16 x,s16 y){
-    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;
+    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;
 }
 static bool blocked(s16 x,s16 y){
     u16 i;if(!inside(x,y)||map[y][x]!=FLOOR)return TRUE;
@@ -68,14 +74,37 @@ static bool step(Actor *a,u8 d,s16 other){
     if(other>=0&&player[other].alive&&((player[other].tx>>4)==x&&(player[other].ty>>4)==y))return FALSE;
     a->tx=x*16;a->ty=y*16;a->moving=1;return TRUE;
 }
-static void move(Actor *a,s16 speed){
-    if(a->x<a->tx)a->x+=speed;else if(a->x>a->tx)a->x-=speed;
-    if(a->y<a->ty)a->y+=speed;else if(a->y>a->ty)a->y-=speed;
-    if(a->x==a->tx&&a->y==a->ty)a->moving=0;
+/* Fractional pixel accumulator: the requested speeds are pixels/second,
+ * independent of PAL/NTSC and with no overshoot at a tile boundary. */
+static void move(Actor *a,u16 speed){
+    u16 credit=a->credit+speed;
+    while(credit>=hz&&a->moving){
+        credit-=hz;
+        if(a->x<a->tx)a->x++;else if(a->x>a->tx)a->x--;
+        if(a->y<a->ty)a->y++;else if(a->y>a->ty)a->y--;
+        if(a->x==a->tx&&a->y==a->ty)a->moving=0;
+    }
+    a->credit=(u8)(credit%hz);
+}
+static u16 deathDuration(void){return (hz*4)/5;}
+static u16 deathFrame(const Actor *a){
+    u16 f=(deathDuration()-a->death)*4/deathDuration();
+    return f>3?3:f;
+}
+static void tickDeaths(void){
+    u16 i;
+    for(i=0;i<2;i++)if(player[i].death)player[i].death--;
+    for(i=0;i<5;i++)if(enemy[i].death)enemy[i].death--;
+}
+static bool dying(void){
+    u16 i;
+    for(i=0;i<2;i++)if(player[i].death)return TRUE;
+    for(i=0;i<5;i++)if(enemy[i].death)return TRUE;
+    return FALSE;
 }
 static void killPlayer(u16 i){
     Actor *a=&player[i];if(!a->alive||a->inv)return;
-    a->alive=0;a->moving=0;if(a->lives)a->lives--;drawHUD();
+    a->alive=0;a->moving=0;a->death=deathDuration();if(a->lives)a->lives--;drawHUD();
 }
 static void blast(s16 x,s16 y,u8 mask){
     flames[y][x]=(u8)(hz/2);links[y][x]|=mask;drawFlame(x,y);
@@ -114,9 +143,9 @@ static void controls(void){
     for(i=0;i<2;i++){
         Actor *a=&player[i];u16 pad=JOY_readJoypad(i?JOY_2:JOY_1),pressed=pad&~oldPad[i];oldPad[i]=pad;
         if(!a->alive){
-            if(a->lives&&(pressed&BUTTON_START)){
+            if(!a->death&&a->lives&&(pressed&BUTTON_START)){
                 s16 x=i?17:1,y=1;
-                if(!blocked(x,y)&&!flames[y][x]){actorAt(a,x,y);a->inv=(u8)hz;}
+                if(!blocked(x,y)&&!flames[y][x]){actorAt(a,x,y);a->inv=hz*10;}
             }
             continue;
         }
@@ -128,7 +157,7 @@ static void controls(void){
             else if(pad&BUTTON_DOWN)step(a,2,1-i);
             else if(pad&BUTTON_LEFT)step(a,3,1-i);
         }
-        if(a->moving)move(a,2);
+        if(a->moving)move(a,PLAYER_SPEED);else a->credit=0;
     }
 }
 static void monsters(void){
@@ -144,10 +173,10 @@ static void monsters(void){
             }
         }
         if(a->moving){
-            move(a,i<2?2:1);
-            if(!a->moving)a->wait=i<2?(u8)(hz/2+rng()%16):(u8)(rng()%10);
+            move(a,i<2?SLIME_SPEED:SKELETON_SPEED);
+            if(!a->moving){a->credit=0;a->wait=i<2?(u8)(hz/2+rng()%(hz/4+1)):(u8)(rng()%10);}
         }
-        if(flames[cy(a)][cx(a)]){a->alive=0;continue;}
+        if(flames[cy(a)][cx(a)]){a->alive=0;a->moving=0;a->death=deathDuration();continue;}
         for(j=0;j<2;j++)if(player[j].alive&&absv(player[j].x-a->x)<10&&absv(player[j].y-a->y)<10)killPlayer(j);
     }
 }
@@ -158,20 +187,32 @@ static void render(void){
     u16 i,t;Actor *a;
     for(i=0;i<2;i++){
         a=&player[i];
-        if(a->dir==1||a->dir==3)t=72+(a->moving?(frames/5%4)*6:0);
-        else t=60+(a->moving?(frames/5%2)*6:0);
-        if(i)t+=42;
-        sprite(i,X0+a->x,Y0+a->y-8,t,i+1,3,a->dir==3,a->alive&&(!a->inv||((frames/4)&1)));
+        if(a->death)t=PLAYER_DEATH+i*24+deathFrame(a)*6;
+        else{
+            u16 pos=16-absv(a->tx-a->x)-absv(a->ty-a->y);
+            if(a->dir==1||a->dir==3)t=72+(a->moving?(pos/4%4)*6:0);
+            else t=60+(a->moving?(pos/4%2)*6:0);
+            if(i)t+=42;
+        }
+        sprite(i,X0+a->x,Y0+a->y-8,t,i+1,3,a->dir==3,a->death||(a->alive&&(!a->inv||((a->inv/(hz/10))&1))));
     }
     for(i=0;i<5;i++){
         s16 lift=0;a=&enemy[i];
         if(i<2){
-            t=144+(a->moving?((frames/3)%4)*4:0);
-            if(a->moving){s16 rem=absv(a->tx-a->x)+absv(a->ty-a->y);lift=rem<8?rem/2:(16-rem)/2;}
-            sprite(i+2,X0+a->x,Y0+a->y-lift,t,3,2,a->dir==3,a->alive);
+            if(a->death)t=SLIME_DEATH+deathFrame(a)*4;
+            else if(a->moving){
+                /* Height follows a parabola over the actual 16px travelled.
+                 * Compress at takeoff/landing; retain the airborne sprite at the apex. */
+                s16 pos=16-absv(a->tx-a->x)-absv(a->ty-a->y);
+                lift=(pos*(16-pos)*7+32)/64;
+                t=pos<=2||pos>=14?148:pos<=5||pos>=11?156:152;
+            }else{
+                t=(a->wait>hz/2-5|| (a->wait>0&&a->wait<=hz/10))?148:144;
+            }
+            sprite(i+2,X0+a->x,Y0+a->y-lift,t,3,2,a->dir==3,a->alive||a->death);
         }else{
-            t=160+(a->moving?((frames/7)%3)*6:0);
-            sprite(i+2,X0+a->x,Y0+a->y-8,t,3,3,a->dir==3,a->alive);
+            t=a->death?SKELETON_DEATH+deathFrame(a)*6:160+(a->moving?((16-absv(a->tx-a->x)-absv(a->ty-a->y))/5%3)*6:0);
+            sprite(i+2,X0+a->x,Y0+a->y-8,t,3,3,a->dir==3,a->alive||a->death);
         }
     }
     for(i=0;i<2;i++){
@@ -218,12 +259,13 @@ int main(bool hardReset){
             else oldPad[0]=pad;
         }else{
             frames++;
-            controls();bombsUpdate();monsters();
+            tickDeaths();controls();bombsUpdate();monsters();
             for(i=0;i<2;i++)if(player[i].alive&&flames[cy(&player[i])][cx(&player[i])])killPlayer(i);
             if(++secondTick>=hz){secondTick=0;if(seconds)seconds--;drawHUD();}
             remaining=0;for(i=0;i<5;i++)remaining+=enemy[i].alive;
-            if(!seconds||(!player[0].lives&&!player[1].lives))endState=1;
-            else if(!remaining)endState=2;
+            if(!seconds||(!player[0].lives&&!player[1].lives)){
+                if(!dying())endState=1;
+            }else if(!remaining&&!dying())endState=2;
             if(endState){
                 VDP_drawText(endState==1?"GAME OVER":"FASE 1-1 CONCLUIDA",endState==1?15:10,12);
                 VDP_drawText("START PARA REINICIAR",10,14);
