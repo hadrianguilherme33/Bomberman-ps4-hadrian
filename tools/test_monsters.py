@@ -19,6 +19,9 @@ typedef int16_t s16;typedef uint16_t u16;typedef uint8_t u8;typedef int8_t s8;
 #define STONE 1
 #define CRATE 2
 #define SLIME_SPEED 20
+#define NEW_PLAYER 740
+#define SLIME_EXTRA 606
+
 #define SKELETON_SPEED 180
 static u8 map[H][W],flames[H][W];
 static u16 hz=60,seed=0x5a17;
@@ -70,9 +73,13 @@ int main(void){
  assert(trackEnemy(2,false)&&enemy[2].dir==1);
  reset();actorAt(&enemy[2],5,5);bomb[0].active=1;bomb[0].x=7;bomb[0].y=5;bomb[0].range=2;bomb[0].fuse=30;
  buildEnemyDanger();assert(enemyDanger[5][5]);assert(escapeDanger(2)&&enemy[2].dir!=1&&enemy[2].dir!=3);
- puts("PASS: reservations, original movement, bounded radar, obstacle routing, nearest player, memory and danger");return 0;
+ reset();actorAt(&enemy[2],5,5);actorAt(&player[0],5,5);
+ assert(pixelContact(2,&player[0]));player[0].x=96;assert(!pixelContact(2,&player[0]));
+ player[0].x=80;player[0].y=112;assert(!pixelContact(2,&player[0]));
+ for(int row=0;row<24;row++)for(int x=0;x<16;x++)assert(!!(maskRow(160,row,true)&(1<<x))==!!(maskRow(160,row,false)&(1<<(15-x))));
+ puts("PASS: pixel contact, mirror, reservations, original movement, bounded radar, obstacle routing, nearest player, memory and danger");return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as d:
- p=pathlib.Path(d)/"test.c";p.write_text(prefix+defs+helpers+basic+overlap+stub+logic+tests)
+ p=pathlib.Path(d)/"test.c";p.write_text(prefix+pathlib.Path("src/collision_masks.h").read_text()+defs+helpers+basic+overlap+stub+logic+tests)
  exe=pathlib.Path(d)/"test";subprocess.run(["cc","-std=c99","-O2",str(p),"-o",str(exe)],check=True);subprocess.run([str(exe)],check=True)

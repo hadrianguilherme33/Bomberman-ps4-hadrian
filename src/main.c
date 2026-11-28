@@ -1,7 +1,8 @@
 #include <genesis.h>
 #include "art.h"
+#include "collision_masks.h"
 
-/* V0.1.3 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.1.4 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -11,6 +12,10 @@
 #define MONSTERS 5
 #define MAX_BOMBS 16
 #define NSPR (13+MAX_BOMBS)
+#define PAUSE_COUNT 5
+#define SAT_COUNT (NSPR+PAUSE_COUNT)
+#define FADE_ART 1106
+#define PAUSE_ART 1234
 #define P_ART 1084
 #define REMOTE_ART 1088
 #define SHADE_ART 1096
@@ -42,7 +47,9 @@ static u8 map[H][W], flames[H][W], links[H][W];
 static u16 frames, seconds, hz, secondTick, seed=0x5a17;
 static u8 endState,doorOpen,exitPlayer;
 static u16 screenTick;
+static u8 gamePaused;
 static u8 hidden[H][W],items[H][W],forecast[H][W];
+static u8 forecastDirty=1,forecastEnabled;
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
 #define POWER(n) (1U<<(n))
 typedef struct {s16 x,y,tx,ty,sx,sy;u8 jump,paused,dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat,speed,shield;u16 credit,inv,death,abilities,track,think;u8 targetX,targetY;} Actor;
@@ -66,7 +73,7 @@ static void image(VDPPlane plane,u16 tile,u16 tw,u16 th,u16 p,u16 x,u16 y){
         VDP_setTileMapXY(plane,TILE_ATTR_FULL(p,0,0,0,BASE+tile+a*th+b),x+a,y+b);
 }
 static void clearCell(s16 x,s16 y){
-    u16 a,b;forecast[y][x]=0;for(a=0;a<2;a++)for(b=0;b<2;b++)VDP_setTileMapXY(BG_A,0,1+x*2+a,5+y*2+b);
+    u16 a,b;forecast[y][x]=0;forecastDirty=1;for(a=0;a<2;a++)for(b=0;b<2;b++)VDP_setTileMapXY(BG_A,0,1+x*2+a,5+y*2+b);
 }
 static void drawCell(s16 x,s16 y){
     u16 t=(x+y)&1?4:0;
@@ -75,7 +82,10 @@ static void drawCell(s16 x,s16 y){
     image(BG_B,t,2,2,0,1+x*2,5+y*2);
 }
 static void drawFlame(s16 x,s16 y){
-    image(BG_A,FIREBASE+((frames/5)&1)*64+links[y][x]*4,2,2,3,1+x*2,5+y*2);
+    u16 tile=FIREBASE+((frames/5)&1)*64;
+    if(flames[y][x]<=(hz+9)/10)tile=FADE_ART+64;
+    else if(flames[y][x]<=(hz+4)/5)tile=FADE_ART;
+    image(BG_A,tile+links[y][x]*4,2,2,3,1+x*2,5+y*2);
 }
 static void drawHUD(void){
     char num[2]={'0',0}, clock[6]={'0','0',':','0','0',0};
@@ -161,7 +171,7 @@ static bool bombDestination(s16 x,s16 y){
     return TRUE;
 }
 static void moveBombTo(Bomb *q,s16 x,s16 y,u8 d,u8 motion,u8 distance){
-    q->fromx=q->x;q->fromy=q->y;q->x=x;q->y=y;q->dir=d;q->motion=motion;q->distance=distance;
+    forecastDirty=1;q->fromx=q->x;q->fromy=q->y;q->x=x;q->y=y;q->dir=d;q->motion=motion;q->distance=distance;
     q->travel=0;q->credit=0;q->passMask=0;q->exitMask=0;
 }
 static bool kickBomb(Bomb *q,u8 d){
@@ -253,7 +263,7 @@ static void drawItem(s16 x,s16 y){
 static void blast(s16 x,s16 y,u8 mask){
     if(items[y][x]&&!flames[y][x]){items[y][x]=0;drawCell(x,y);}
     forecast[y][x]=0;
-    flames[y][x]=(u8)(hz/2);links[y][x]|=mask;drawFlame(x,y);
+    forecastDirty=1;flames[y][x]=(u8)((hz*55+50)/100);links[y][x]|=mask;drawFlame(x,y);
 }
 static s16 bombGroundX(const Bomb *q){
     if(q->motion==1&&q->travel<8)return q->fromx;
@@ -319,11 +329,13 @@ static void moveBomb(Bomb *q){
 static void bombsUpdate(void){
     u16 i;s16 x,y;
     for(y=1;y<H-1;y++)for(x=1;x<W-1;x++)if(flames[y][x]){
+        u8 previous=flames[y][x];
         if(!--flames[y][x]){links[y][x]=0;clearCell(x,y);drawItem(x,y);}
-        else if(frames%5==0)drawFlame(x,y);
+        else if(frames%5==0||(previous>(hz+4)/5&&flames[y][x]<=(hz+4)/5)||(previous>(hz+9)/10&&flames[y][x]<=(hz+9)/10))drawFlame(x,y);
     }
     for(i=0;i<MAX_BOMBS;i++)if(bomb[i].active){
-        Bomb *q=&bomb[i];moveBomb(q);
+        Bomb *q=&bomb[i];
+        if(q->motion){s16 ox=bombGroundX(q),oy=bombGroundY(q);u8 motion=q->motion;moveBomb(q);if(ox!=bombGroundX(q)||oy!=bombGroundY(q)||motion!=q->motion)forecastDirty=1;}
         if(!q->remote&&q->fuse)q->fuse--;
         if(q->motion!=2&&(flames[bombGroundY(q)][bombGroundX(q)]||(!q->remote&&!q->fuse)))explode(i);
     }
@@ -331,22 +343,26 @@ static void bombsUpdate(void){
 /* Shared screen: when either live player has precision, show the union of
  * immediate blast footprints. Draw only changed cells, behind sprites. */
 static void updateForecast(void){
-    u8 next[H][W];u16 i,d,k;s16 x,y;
+    u8 next[H][W],enabled=(player[0].alive&&HAS(&player[0],15))||(player[1].alive&&HAS(&player[1],15));u16 i,d,k,reach;s16 x,y;
+    if(!forecastDirty&&enabled==forecastEnabled)return;
+    if(!enabled&&!forecastEnabled){forecastDirty=0;return;}
+    forecastEnabled=enabled;
     for(y=0;y<H;y++)for(x=0;x<W;x++)next[y][x]=0;
-    if((player[0].alive&&HAS(&player[0],15))||(player[1].alive&&HAS(&player[1],15))){
+    if(enabled){
         for(i=0;i<MAX_BOMBS;i++)if(bomb[i].active){
             Bomb *q=&bomb[i];x=bombGroundX(q);y=bombGroundY(q);next[y][x]=1;
-            for(d=0;d<4;d++)for(k=1;k<=blastReach(x,y,d,q->range,q->pierce);k++)next[y+dy[d]*k][x+dx[d]*k]=1;
+            for(d=0;d<4;d++){reach=blastReach(x,y,d,q->range,q->pierce);for(k=1;k<=reach;k++)next[y+dy[d]*k][x+dx[d]*k]=1;}
         }
     }
     for(y=1;y<H-1;y++)for(x=1;x<W-1;x++){
         if(items[y][x]||flames[y][x]){forecast[y][x]=0;continue;}
         if(next[y][x]!=forecast[y][x]){
-            if(next[y][x])image(BG_A,SHADE_ART,2,2,3,1+x*2,5+y*2);
+            if(next[y][x])image(BG_A,SHADE_ART,2,2,2,1+x*2,5+y*2);
             else clearCell(x,y);
             forecast[y][x]=next[y][x];
         }
     }
+    forecastDirty=0;
 }
 static bool putBomb(u16 i){
     s16 x=cx(&player[i]),y=cy(&player[i]);u16 k,j,used=0,slot=MAX_BOMBS;u8 hasP=0;
@@ -356,7 +372,7 @@ static bool putBomb(u16 i){
         else if(slot==MAX_BOMBS)slot=k;
     }
     if(used>=player[i].capacity||slot==MAX_BOMBS)return FALSE;
-    bomb[slot].x=x;bomb[slot].y=y;bomb[slot].active=1;
+    forecastDirty=1;bomb[slot].x=x;bomb[slot].y=y;bomb[slot].active=1;
     bomb[slot].owner=i;bomb[slot].special=HAS(&player[i],9)&&!hasP;
     bomb[slot].range=bomb[slot].special?W:player[i].range;
     bomb[slot].remote=!!HAS(&player[i],6);bomb[slot].embedded=bomb[slot].remote;bomb[slot].pierce=!!HAS(&player[i],10);
@@ -590,6 +606,49 @@ static bool chooseEnemy(u16 i){
     if(patrolEnemy(i,avoid))return TRUE;
     return avoid&&patrolEnemy(i,FALSE);
 }
+static u16 playerPose(const Actor *a){
+    return NEW_PLAYER+(a->dir*4+(a->moving?(a->walk/4)%4:0))*6;
+}
+static u16 enemyPose(u16 i,const Actor *a,s16 *lift){
+    *lift=0;
+    if(i<2){
+        if(a->moving&&!a->paused){
+            s16 rem=absv(a->tx-a->x)+absv(a->ty-a->y),length=a->jump?32:16;
+            s16 pos=(length-rem)*16/length;
+            if(pos<0)pos=0;if(pos>16)pos=16;
+            *lift=(pos*(16-pos)*(a->jump?18:5)+32)/64;
+            return pos<=2||pos>=14?148:pos<=4||pos>=12?SLIME_EXTRA:pos<=5||pos>=11?156:pos<=6||pos>=10?SLIME_EXTRA+4:152;
+        }
+        return a->paused?144:a->wait>0&&a->wait<=hz/12?148:a->wait>0&&a->wait<=hz/6?SLIME_EXTRA+8:144;
+    }
+    return 160+(a->moving&&!a->paused?((16-absv(a->tx-a->x)-absv(a->ty-a->y))/5%3)*6:0);
+}
+/* Bit 0 is leftmost pixel. Masks are precomputed from final native art. */
+static u16 maskRow(u16 tile,u8 y,bool flip){
+    u16 i,row=0;
+    if(tile>=NEW_PLAYER&&tile<NEW_PLAYER+96)i=(tile-NEW_PLAYER)/6;
+    else if(tile>=144&&tile<160)i=16+(tile-144)/4;
+    else if(tile>=SLIME_EXTRA&&tile<SLIME_EXTRA+12)i=20+(tile-SLIME_EXTRA)/4;
+    else i=23+(tile-160)/6;
+    row=collision_masks[i][y];
+    if(flip){row=((row&0x5555)<<1)|((row>>1)&0x5555);row=((row&0x3333)<<2)|((row>>2)&0x3333);row=((row&0x0f0f)<<4)|((row>>4)&0x0f0f);row=(row<<8)|(row>>8);}
+    return row;
+}
+static bool pixelContact(u16 i,const Actor *p){
+    Actor *e=&enemy[i];s16 lift,ey,py=p->y-8,delta=e->x-p->x,y,lo,hi;u16 et,pt,a,b;
+    u8 eh=i<2?16:24;
+    if(absv(delta)>=16||absv(e->y-p->y)>=40)return FALSE;
+    et=enemyPose(i,e,&lift);ey=e->y-(i<2?lift:8);
+    lo=ey>py?ey:py;hi=ey+eh<py+24?ey+eh:py+24;
+    if(lo>=hi)return FALSE;
+    pt=playerPose(p);
+    for(y=lo;y<hi;y++){
+        a=maskRow(pt,y-py,FALSE);b=maskRow(et,y-ey,e->dir==3);
+        if(delta>=0){if(a&(u16)(b<<delta))return TRUE;}
+        else if(a&(b>>(-delta)))return TRUE;
+    }
+    return FALSE;
+}
 static void monsters(void){
     u16 i,j;bool dangerReady=FALSE;
     for(i=0;i<MONSTERS;i++){
@@ -627,11 +686,15 @@ static void monsters(void){
         }
 contact:
         if(flames[cy(a)][cx(a)]){a->alive=0;a->moving=0;a->jump=0;a->death=deathDuration();continue;}
-        for(j=0;j<2;j++)if(player[j].alive&&absv(player[j].x-a->x)<8&&absv(player[j].y-a->y)<8)killPlayer(j);
+        for(j=0;j<2;j++)if(player[j].alive&&pixelContact(i,&player[j]))killPlayer(j);
     }
 }
 static void sprite(u16 i,s16 x,s16 y,u16 tile,u16 p,u8 h,bool flip,bool show){
-    VDP_setSpriteFull(i,show?x:-32,show?y:-32,SPRITE_SIZE(2,h),TILE_ATTR_FULL(p,1,0,flip,BASE+tile),i==NSPR-1?0:i+1);
+    VDP_setSpriteFull(i+PAUSE_COUNT,show?x:-32,show?y:-32,SPRITE_SIZE(2,h),TILE_ATTR_FULL(p,1,0,flip,BASE+tile),i==NSPR-1?0:i+PAUSE_COUNT+1);
+}
+static void pauseSprites(bool show){
+    u16 i;
+    for(i=0;i<PAUSE_COUNT;i++)VDP_setSpriteFull(i,show?120+i*16:-32,show?104:-32,SPRITE_SIZE(2,2),TILE_ATTR_FULL(3,1,0,0,BASE+PAUSE_ART+i*4),i+1);
 }
 static void render(void){
     u16 i,t;Actor *a;
@@ -644,8 +707,7 @@ static void render(void){
             f=(elapsed*6)/hz;if(f>4)f=4;
             t=NEW_PLAYER+(19+f)*6;visible=TRUE;
         }else{
-            u16 f=a->moving?(a->walk/4)%4:0;
-            t=NEW_PLAYER+(a->dir*4+f)*6;
+            t=playerPose(a);
         }
         sprite(i,X0+a->x,Y0+a->y-8,t,i+1,3,flip,visible);
         {
@@ -657,24 +719,8 @@ static void render(void){
     }
     for(i=0;i<5;i++){
         s16 lift=0;a=&enemy[i];
-        if(i<2){
-            if(a->death)t=SLIME_DEATH+deathFrame(a)*4;
-            else if(a->moving&&!a->paused){
-                /* Height follows a parabola over the actual 16px travelled.
-                 * Compress at takeoff/landing; retain the airborne sprite at the apex. */
-                s16 rem=absv(a->tx-a->x)+absv(a->ty-a->y),length=a->jump?32:16;
-                s16 pos=(length-rem)*16/length;
-                if(pos<0)pos=0;if(pos>16)pos=16;
-                lift=(pos*(16-pos)*(a->jump?18:5)+32)/64;
-                t=pos<=2||pos>=14?148:pos<=4||pos>=12?SLIME_EXTRA:pos<=5||pos>=11?156:pos<=6||pos>=10?SLIME_EXTRA+4:152;
-            }else{
-                t=a->paused?144:a->wait>0&&a->wait<=hz/12?148:a->wait>0&&a->wait<=hz/6?SLIME_EXTRA+8:144;
-            }
-            sprite(i+2,X0+a->x,Y0+a->y-lift,t,3,2,a->dir==3,a->alive||a->death);
-        }else{
-            t=a->death?SKELETON_DEATH+deathFrame(a)*6:160+(a->moving&&!a->paused?((16-absv(a->tx-a->x)-absv(a->ty-a->y))/5%3)*6:0);
-            sprite(i+2,X0+a->x,Y0+a->y-8,t,3,3,a->dir==3,a->alive||a->death);
-        }
+        t=a->death?(i<2?SLIME_DEATH+deathFrame(a)*4:SKELETON_DEATH+deathFrame(a)*6):enemyPose(i,a,&lift);
+        sprite(i+2,X0+a->x,Y0+a->y-(i<2?lift:8),t,3,i<2?2:3,a->dir==3,a->alive||a->death);
     }
     /* Two P overlays and two shield sprites; the earlier SAT entry has priority. */
     for(i=0;i<2;i++){
@@ -699,11 +745,12 @@ static void render(void){
         }
         sprite(i+9,X0+x,Y0+y-lift,tile,pal,2,FALSE,q->active);
     }
-    VDP_updateSprites(NSPR,DMA_QUEUE);
+    VDP_updateSprites(SAT_COUNT,DMA_QUEUE);
 }
 static void startLevel(void){
     u16 x,y,i;
     VDP_clearPlane(BG_A,TRUE);VDP_clearPlane(BG_B,TRUE);
+    gamePaused=0;pauseSprites(FALSE);forecastDirty=1;forecastEnabled=0;
     frames=0;seconds=180;secondTick=0;endState=0;doorOpen=0;bombSerial=0;
     for(y=0;y<H;y++)for(x=0;x<W;x++){
         map[y][x]=(!inside(x,y)||(!(x&1)&&!(y&1)))?STONE:FLOOR;
@@ -728,8 +775,8 @@ static void startLevel(void){
 }
 /* Intermission cards use the game's own graphics, not ripped assets. */
 static void hideSprites(void){
-    u16 i;for(i=0;i<NSPR;i++)sprite(i,-32,-32,0,0,2,FALSE,FALSE);
-    VDP_updateSprites(NSPR,DMA_QUEUE);
+    u16 i;pauseSprites(FALSE);for(i=0;i<NSPR;i++)sprite(i,-32,-32,0,0,2,FALSE,FALSE);
+    VDP_updateSprites(SAT_COUNT,DMA_QUEUE);
 }
 static void card(u8 state){
     u16 x,y;
@@ -763,6 +810,20 @@ static void showCard(u8 state){
     endState=state;screenTick=0;card(state);
     oldPad[0]=JOY_readJoypad(JOY_1)|JOY_readJoypad(JOY_2);
 }
+/* Start from a live player pauses. A dead player retains Start to respawn.
+ * While paused either controller may resume; synchronize edges on toggles. */
+static bool pauseGate(void){
+    u16 i,pads[2];bool toggle=FALSE;
+    for(i=0;i<2;i++){
+        pads[i]=JOY_readJoypad(i?JOY_2:JOY_1);
+        if((pads[i]&BUTTON_START)&&!(oldPad[i]&BUTTON_START)&&(gamePaused||player[i].alive))toggle=TRUE;
+    }
+    if(toggle){
+        gamePaused=!gamePaused;pauseSprites(gamePaused);VDP_updateSprites(SAT_COUNT,DMA_QUEUE);
+    }
+    if(gamePaused||toggle){oldPad[0]=pads[0];oldPad[1]=pads[1];return TRUE;}
+    return FALSE;
+}
 int main(bool hardReset){
     u16 i,remaining,pad;
     (void)hardReset;JOY_init();VDP_setScreenWidth320();
@@ -785,6 +846,7 @@ int main(bool hardReset){
             }else if((pad&BUTTON_START)&&!(oldPad[0]&BUTTON_START))showCard(3);
             else oldPad[0]=pad;
         }else{
+            if(pauseGate()){SYS_doVBlankProcess();continue;}
             frames++;
             tickDeaths();controls();
             if(endState==4){render();SYS_doVBlankProcess();continue;}

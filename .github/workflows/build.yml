@@ -19,11 +19,13 @@ jobs:
         run: python3 tools/test_monsters.py
       - name: Verify power crate distribution and collection
         run: python3 tools/test_powers.py
+      - name: Test pause input and simulation gate
+        run: python3 tools/test_pause.py
       - name: Compile with SGDK
         run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" ghcr.io/stephane-d/sgdk:latest
       - name: Upload compiled ROM
         uses: actions/upload-artifact@v4
         with:
-          name: arena-rom-v0.1.3
+          name: arena-rom-v0.1.4
           path: out/rom.bin
           if-no-files-found: error

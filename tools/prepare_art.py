@@ -316,7 +316,9 @@ assert len(data)//32==1096
 start=new_sprite(2)
 for y in range(16):
     for x in range(16):
-        if (x+3*y)%8==0:setpixel(start,2,x,y,11)
+        if (x+3*y)%13==0:setpixel(start,2,x,y,9)
+        elif (x+3*y)%11==0:setpixel(start,2,x,y,2)
+        elif (x+y)%2==0:setpixel(start,2,x,y,1)
 assert len(data)//32==1100
 # Thin shield ring behind the actor, native palette 1.
 start=new_sprite(3)
@@ -325,6 +327,34 @@ for y in range(24):
         n=(2*x-15)**2*22**2+(2*y-23)**2*14**2
         if 14**2*22**2-2300<=n<=14**2*22**2+2300:setpixel(start,3,x,y,12 if y<12 else 10)
 assert len(data)//32==1106
+# Fade: preserve original geometry, lighten and dither. 16 connection masks each.
+for stage in range(2):
+    for mask in range(16):
+        start=new_sprite(2)
+        for y in range(16):
+            for x in range(16):
+                c=getpixel(390+mask*4,2,x,y)
+                if c and ((x+2*y)%4!=0 if stage==0 else (x+y)%2==0):
+                    setpixel(start,2,x,y,min(15,c+1))
+assert len(data)//32==1234
+# Original native 5x7 font, doubled to 16x16, with dark outline.
+font.update({"P":["11110","11011","11011","11110","11000","11000","11000"],"U":["11011","11011","11011","11011","11011","11011","01110"],"S":["01111","11000","11000","01110","00011","00011","11110"]})
+for char in "PAUSE":
+    start=new_sprite(2)
+    pts={(3+x*2+dx,1+y*2+dy) for y,row in enumerate(font[char]) for x,ch in enumerate(row) if ch=="1" for dx in (0,1) for dy in (0,1)}
+    for x,y in pts:
+        for dx,dy in ((-1,0),(1,0),(0,-1),(0,1)):
+            if 0<=x+dx<16 and 0<=y+dy<16:setpixel(start,2,x+dx,y+dy,1)
+    for x,y in pts:setpixel(start,2,x,y,5 if y<8 else 4)
+assert len(data)//32==1254
+# Live pose masks from the exact final art (transparent index 0 excluded).
+poses=[(740+i*6,3) for i in range(16)]+[(144+i*4,2) for i in range(4)]+[(606+i*4,2) for i in range(3)]+[(160+i*6,3) for i in range(3)]
+masks=[]
+for tile,h in poses:
+    rows=[sum(1<<x for x in range(16) if getpixel(tile,h,x,y)) for y in range(h*8)]
+    assert any(rows)
+    masks.append(rows+[0]*(24-len(rows)))
+Path("src/collision_masks.h").write_text("#pragma once\nstatic const u16 collision_masks[26][24]={\n"+",\n".join("{"+",".join(hex(v) for v in row)+"}" for row in masks)+"\n};\n")
 words=struct.unpack(">"+"I"*(len(data)//4),data)
 s="#pragma once\nstatic const u16 art_pal[4][16]={\n"+",\n".join("{"+",".join(map(str,p))+"}" for p in palettes)+"\n};\n"
 s+="#define ART_TILES "+str(len(data)//32)+"\nstatic const u32 art_data[]={\n"

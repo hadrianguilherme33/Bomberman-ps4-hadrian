@@ -47,7 +47,7 @@ static void reset(void){
  memset(map,0,sizeof map);memset(bomb,0,sizeof bomb);memset(player,0,sizeof player);memset(enemy,0,sizeof enemy);
  memset(items,0,sizeof items);memset(hidden,0,sizeof hidden);memset(flames,0,sizeof flames);memset(links,0,sizeof links);memset(forecast,0,sizeof forecast);
  player[0].capacity=player[0].range=player[1].capacity=player[1].range=1;
- player[0].alive=1;player[0].x=80;player[0].y=80;player[0].lives=2;seconds=180;bombSerial=0;
+ player[0].alive=1;player[0].x=80;player[0].y=80;player[0].lives=2;seconds=180;bombSerial=0;forecastDirty=1;forecastEnabled=0;
 }
 int main(void){
  reset();
@@ -73,9 +73,9 @@ int main(void){
  reset();map[5][6]=CRATE;hidden[5][6]=3;map[5][8]=CRATE;
  assert(blastReach(5,5,1,8,0)==1);assert(blastReach(5,5,1,1,1)==2);
  assert(putBomb(0));bomb[0].pierce=1;explode(0);assert(items[5][6]==3&&flames[5][7]&&map[5][8]==CRATE);
- for(int i=0;i<30;i++)bombsUpdate();assert(items[5][6]==3&&!flames[5][6]);blast(6,5,0);assert(!items[5][6]);
+ assert(flames[5][6]==33);for(int i=0;i<32;i++)bombsUpdate();assert(flames[5][6]==1);bombsUpdate();assert(items[5][6]==3&&!flames[5][6]);blast(6,5,0);assert(!items[5][6]);
  reset();player[0].abilities=POWER(9)|POWER(15);player[0].capacity=2;assert(putBomb(0));assert(bomb[0].special&&bomb[0].range==W);
- player[0].x=128;assert(putBomb(0));assert(!bomb[1].special);updateForecast();assert(forecast[5][10]);
+ player[0].x=128;assert(putBomb(0));assert(!bomb[1].special);updateForecast();assert(forecast[5][10]&&!forecastDirty);updateForecast();assert(!forecastDirty);player[0].abilities=0;updateForecast();assert(!forecast[5][10]);
  reset();player[0].shield=1;killPlayer(0);assert(player[0].alive&&!player[0].shield&&player[0].inv==120);
  player[0].inv=0;player[0].abilities=POWER(7);player[0].speed=3;killPlayer(0);assert(!player[0].alive&&!player[0].abilities&&!player[0].speed);
  reset();player[0].abilities=POWER(7);map[5][6]=CRATE;for(int k=0;k<16;k++)assert(pixelStep(0,1));assert(!putBomb(0));
@@ -92,6 +92,7 @@ int main(void){
  detonateOldest(0);assert(!bomb[0].active&&bomb[2].active);
  reset();bomb[0].active=1;bomb[0].remote=1;bomb[0].embedded=1;bomb[0].x=6;bomb[0].y=5;
  for(int k=0;k<16;k++)assert(pixelStep(0,1));assert(!putBomb(0));
+ reset();hz=50;blast(5,5,0);assert(flames[5][5]==28);hz=60;
  puts("PASS: powers, FIFO, kick priority, 128px/s punch, type replacement, embedded passage and previous regressions");return 0;
 }
 '''

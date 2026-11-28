@@ -35,3 +35,6 @@ All fifteen powers active. Mega Drive B = place (PS4 Circle), A = punch (Square)
 
 ## V0.1.3
 Embedded remote bombs are walkable for both players and remain fixed. P and remote pickups replace each other for future bombs; already placed bombs retain their types and remote FIFO still works. Punch speed 128 px/s, same three-cell flight. Level 1-1 AI: slime reachable radar 2 cells/45% engagement/1s memory, skeleton 4 cells/80%/3s; bounded BFS and occasional danger avoidance at tile decisions, retaining movement speed, reservation, patrol and slime escape. Existing assets, map and controls unchanged. Host regression tests; emulator validation pending.
+
+## V0.1.4
+Start from a live player toggles complete pause; either player resumes, dead player Start remains respawn. Centered original pixel lettering. Fire lasts 33 NTSC frames / 28 PAL frames with two fade stages, lethal until expiry. Precision uses dark dithering, cached invalidation and single reach calculation per direction. Live actor contact uses precomputed opaque pixel rows from current art, actual animation poses and horizontal flip; movement and bomb reservations unchanged. Emulator performance and balance require real playtest.
