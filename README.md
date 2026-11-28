@@ -1,4 +1,4 @@
-# Castelo Esquecido - V0.0.9
+# Castelo Esquecido - V0.1.0
 Mega Drive / Genesis, SGDK, cooperativo local para dois controles.
 Fase 1-1: direcional para andar, A/B/C para bomba (mapear círculo do PS4 para B), Start para voltar com vidas restantes.
 Arte: pixels recortados da folha aprovada, convertidos para tiles de 8x8, quatro paletas de 16 cores. O arquivo assets/packed.b64 guarda os dados gráficos comprimidos sem perda após a conversão. tools/prepare_art.py reconstrói o cabeçalho SGDK e valida o tamanho.
@@ -23,3 +23,6 @@ New approved player sheet quantized to native 16x24 sprites. Same geometry for b
 
 ## V0.0.9
 Remove bomb placement animation; reuse original left-facing cels with native nearest-neighbour sizing matched to right-facing cels. Foot collision 14x15, bomb covers entire tile, initial overlap permission locks reentry when center leaves and is revoked once fully clear. Tests compile actual collision functions on host. Death, monsters, level and balance unchanged.
+
+## V0.1.0
+15 transparent approved power icons, native palette per icon; only bomb capacity and range active (fixed four crates). Black open door, existing arch preserved. Monster paths reserved to prevent overlap; stationary animation when trapped; slime may jump one bomb only at its normal movement decision if all adjacent tiles blocked and landing tile free. Existing speeds, map and player art unchanged.

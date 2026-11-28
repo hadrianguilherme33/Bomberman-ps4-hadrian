@@ -1,7 +1,7 @@
 #include <genesis.h>
 #include "art.h"
 
-/* V0.0.9 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.1.0 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -15,7 +15,9 @@
 #define PLACE_VERT 908
 #define BACK_ART 644
 #define OPEN_DOOR 680
-#define ITEM_ART 696
+#define ITEM_ART 944
+#define ITEM_COUNT 15
+static const u8 itemPalette[ITEM_COUNT]={1,3,1,2,2,2,1,1,2,2,1,2,1,0,2};
 #define GAMEOVER_ART 704
 #define FUSE_SECONDS 2
 #define FLOOR 0
@@ -36,7 +38,7 @@ static u8 endState,doorOpen,exitPlayer;
 static u16 screenTick;
 static u8 hidden[H][W],items[H][W];
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
-typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat;u16 credit,inv,death;} Actor;
+typedef struct {s16 x,y,tx,ty,sx,sy;u8 jump,paused,dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat;u16 credit,inv,death;} Actor;
 typedef struct {s16 x,y;u16 fuse;u8 active,passMask,exitMask,owner,range;} Bomb;
 static Actor player[2], enemy[5];
 static Bomb bomb[MAX_BOMBS];
@@ -74,7 +76,7 @@ static void drawHUD(void){
     {u16 k;for(k=0;k<5;k++)image(BG_A,CLOCK_GLYPH+2*(clock[k]==':'?10:clock[k]-'0'),1,2,3,24+k,1);}
 }
 static void actorAt(Actor *a,s16 x,s16 y){
-    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;
+    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;a->jump=0;a->paused=0;a->sx=a->x;a->sy=a->y;
 }
 static bool blocked(s16 x,s16 y){
     u16 i;if(!inside(x,y)||map[y][x]!=FLOOR)return TRUE;
@@ -182,7 +184,7 @@ static void killPlayer(u16 i){
     a->alive=0;a->moving=0;a->death=playerDeathDuration();{u16 k;for(k=0;k<MAX_BOMBS;k++)bomb[k].passMask&=~(1<<i);}if(a->lives)a->lives--;drawHUD();
 }
 static void drawItem(s16 x,s16 y){
-    if(items[y][x]&&!flames[y][x])image(BG_A,ITEM_ART+(items[y][x]-1)*4,2,2,3,1+x*2,5+y*2);
+    if(items[y][x]&&items[y][x]<=ITEM_COUNT&&!flames[y][x])image(BG_A,ITEM_ART+(items[y][x]-1)*4,2,2,itemPalette[items[y][x]-1],1+x*2,5+y*2);
 }
 static void blast(s16 x,s16 y,u8 mask){
     flames[y][x]=(u8)(hz/2);links[y][x]|=mask;drawFlame(x,y);
@@ -283,6 +285,50 @@ static void controls(void){
         collectItem(i);oldPad[i]=pad;
     }
 }
+/* Reserve complete paths (including the start tile) until landing.
+ * This prevents head-on crossing, overlap and two actors claiming one tile. */
+static bool enemyReserved(u16 i,s16 x,s16 y){
+    u16 j;s16 px=x*16,py=y*16;
+    for(j=0;j<MONSTERS;j++)if(j!=i&&enemy[j].alive){
+        Actor *b=&enemy[j];
+        s16 x0=b->moving?b->sx:b->x,y0=b->moving?b->sy:b->y;
+        s16 x1=b->moving?b->tx:b->x,y1=b->moving?b->ty:b->y,tmp;
+        if(x0>x1){tmp=x0;x0=x1;x1=tmp;}
+        if(y0>y1){tmp=y0;y0=y1;y1=tmp;}
+        /* Current position also covers a retreat whose target is its origin. */
+        if(b->x<x0)x0=b->x;if(b->x>x1)x1=b->x;
+        if(b->y<y0)y0=b->y;if(b->y>y1)y1=b->y;
+        if(px>=x0&&px<=x1&&py>=y0&&py<=y1)return TRUE;
+        /* A tile containing an actor's physical footprint is reserved too. */
+        if(overlaps(b->x,b->y,px,py))return TRUE;
+    }
+    return FALSE;
+}
+static bool enemyBlocked(u16 i,s16 x,s16 y){
+    return blocked(x,y)||enemyReserved(i,x,y);
+}
+static bool bombAt(s16 x,s16 y){
+    u16 j;for(j=0;j<MAX_BOMBS;j++)if(bomb[j].active&&bomb[j].x==x&&bomb[j].y==y)return TRUE;
+    return FALSE;
+}
+static bool enemyStep(u16 i,u8 d,u8 distance){
+    Actor *a=&enemy[i];
+    s16 x=a->x>>4,y=a->y>>4,nx=x+dx[d]*distance,ny=y+dy[d]*distance;
+    if(enemyBlocked(i,nx,ny))return FALSE;
+    if(distance==2&&(!inside(x+dx[d],y+dy[d])||map[y+dy[d]][x+dx[d]]!=FLOOR||
+        !bombAt(x+dx[d],y+dy[d])||enemyReserved(i,x+dx[d],y+dy[d])))return FALSE;
+    a->sx=a->x;a->sy=a->y;a->tx=nx*16;a->ty=ny*16;
+    a->dir=d;a->moving=1;a->jump=distance==2;a->paused=0;a->retreat=0;
+    return TRUE;
+}
+static bool slimeEscape(u16 i){
+    Actor *a=&enemy[i];u8 d,k,first=(u8)((rng()>>5)&3);
+    s16 x=a->x>>4,y=a->y>>4;
+    if(i>=2)return FALSE;
+    for(d=0;d<4;d++)if(!enemyBlocked(i,x+dx[d],y+dy[d]))return FALSE;
+    for(k=0;k<4;k++){d=(first+k)&3;if(enemyStep(i,d,2))return TRUE;}
+    return FALSE;
+}
 /* Choose from ALL reachable neighbours. Prefer less-visited tiles, with
  * a random weight and a soft penalty for immediate reversal. No hunting. */
 static bool chooseEnemy(u16 i){
@@ -292,16 +338,16 @@ static bool chooseEnemy(u16 i){
     u8 d;
     if(i>=2){
         u8 forward=a->dir,reverse=(forward+2)&3,side=(forward+1)&3,other=(forward+3)&3;
-        if(!blocked(x+dx[forward],y+dy[forward]))return step(a,forward,-1);
+        if(!enemyBlocked(i,x+dx[forward],y+dy[forward]))return enemyStep(i,forward,1);
         if(rng()&0x100){u8 tmp=side;side=other;other=tmp;}
-        if(!blocked(x+dx[side],y+dy[side]))return step(a,side,-1);
-        if(!blocked(x+dx[other],y+dy[other]))return step(a,other,-1);
-        if(!blocked(x+dx[reverse],y+dy[reverse]))return step(a,reverse,-1);
+        if(!enemyBlocked(i,x+dx[side],y+dy[side]))return enemyStep(i,side,1);
+        if(!enemyBlocked(i,x+dx[other],y+dy[other]))return enemyStep(i,other,1);
+        if(!enemyBlocked(i,x+dx[reverse],y+dy[reverse]))return enemyStep(i,reverse,1);
         return FALSE;
     }
     for(d=0;d<4;d++){
         nx=x+dx[d];ny=y+dy[d];weights[d]=0;
-        if(blocked(nx,ny))continue;
+        if(enemyBlocked(i,nx,ny))continue;
         w=32/(1+visits[i][ny][nx]);
         if(d==((a->dir+2)&3))w=(w+3)/4;
         if(a->runLeft&&d==a->dir)w*=3;
@@ -312,7 +358,7 @@ static bool chooseEnemy(u16 i){
     roll=(rng()>>3)%total;
     for(d=0;d<4;d++){
         if(roll<weights[d]){
-            if(!step(a,d,-1))return FALSE;
+            if(!enemyStep(i,d,1))return FALSE;
             nx=a->tx>>4;ny=a->ty>>4;
             if(visits[i][ny][nx]>=7){
                 for(k=0;k<W*H;k++)visits[i][k/W][k%W]>>=1;
@@ -326,26 +372,28 @@ static bool chooseEnemy(u16 i){
 }
 static void monsters(void){
     u16 i,j;
-    for(i=0;i<5;i++){
+    for(i=0;i<MONSTERS;i++){
         Actor *a=&enemy[i];if(!a->alive)continue;
         if(!a->moving){
             if(a->wait)a->wait--;
             else{
                 if(!a->runLeft)a->runLeft=i<2?3:2+((rng()>>5)%3);
-                if(!chooseEnemy(i))a->wait=i<2?hz/2:1;
+                if(!chooseEnemy(i)&&!slimeEscape(i)){a->paused=1;a->wait=i<2?hz/2:1;a->credit=0;}
             }
         }
         if(a->moving){
-            /* A bomb may appear after choosing a destination: retreat to the
-             * previous tile rather than entering it. If both are blocked, wait. */
+            /* Destination may become occupied by a bomb after departure.
+             * Retreat at most once; if both ends are blocked, freeze.
+             * Never flip targets repeatedly or animate a stationary actor. */
             if(blocked(a->tx>>4,a->ty>>4)){
-                s16 sx=a->tx-dx[a->dir]*16,sy=a->ty-dy[a->dir]*16;
-                if(!blocked(sx>>4,sy>>4)){
-                    a->tx=sx;a->ty=sy;a->dir=(a->dir+2)&3;a->retreat=1;
-                }else goto contact;
+                if(!a->retreat&&!blocked(a->sx>>4,a->sy>>4)){
+                    a->tx=a->sx;a->ty=a->sy;a->dir=(a->dir+2)&3;a->retreat=1;
+                }else {a->paused=1;a->credit=0;goto contact;}
             }
+            a->paused=0;
             move(a,i<2?SLIME_SPEED*10:SKELETON_SPEED);
             if(!a->moving){
+                a->jump=0;a->sx=a->x;a->sy=a->y;
                 if(a->retreat){a->retreat=0;a->runLeft=0;a->wait=i<2?hz/2:0;}
                 else{
                     if(a->runLeft)a->runLeft--;
@@ -355,7 +403,7 @@ static void monsters(void){
             }
         }
 contact:
-        if(flames[cy(a)][cx(a)]){a->alive=0;a->moving=0;a->death=deathDuration();continue;}
+        if(flames[cy(a)][cx(a)]){a->alive=0;a->moving=0;a->jump=0;a->death=deathDuration();continue;}
         for(j=0;j<2;j++)if(player[j].alive&&absv(player[j].x-a->x)<8&&absv(player[j].y-a->y)<8)killPlayer(j);
     }
 }
@@ -388,18 +436,20 @@ static void render(void){
         s16 lift=0;a=&enemy[i];
         if(i<2){
             if(a->death)t=SLIME_DEATH+deathFrame(a)*4;
-            else if(a->moving){
+            else if(a->moving&&!a->paused){
                 /* Height follows a parabola over the actual 16px travelled.
                  * Compress at takeoff/landing; retain the airborne sprite at the apex. */
-                s16 pos=16-absv(a->tx-a->x)-absv(a->ty-a->y);
-                lift=(pos*(16-pos)*5+32)/64;
+                s16 rem=absv(a->tx-a->x)+absv(a->ty-a->y),length=a->jump?32:16;
+                s16 pos=(length-rem)*16/length;
+                if(pos<0)pos=0;if(pos>16)pos=16;
+                lift=(pos*(16-pos)*(a->jump?18:5)+32)/64;
                 t=pos<=2||pos>=14?148:pos<=4||pos>=12?SLIME_EXTRA:pos<=5||pos>=11?156:pos<=6||pos>=10?SLIME_EXTRA+4:152;
             }else{
-                t=a->wait>0&&a->wait<=hz/12?148:a->wait>0&&a->wait<=hz/6?SLIME_EXTRA+8:144;
+                t=a->paused?144:a->wait>0&&a->wait<=hz/12?148:a->wait>0&&a->wait<=hz/6?SLIME_EXTRA+8:144;
             }
             sprite(i+2,X0+a->x,Y0+a->y-lift,t,3,2,a->dir==3,a->alive||a->death);
         }else{
-            t=a->death?SKELETON_DEATH+deathFrame(a)*6:160+(a->moving?((16-absv(a->tx-a->x)-absv(a->ty-a->y))/5%3)*6:0);
+            t=a->death?SKELETON_DEATH+deathFrame(a)*6:160+(a->moving&&!a->paused?((16-absv(a->tx-a->x)-absv(a->ty-a->y))/5%3)*6:0);
             sprite(i+2,X0+a->x,Y0+a->y-8,t,3,3,a->dir==3,a->alive||a->death);
         }
     }

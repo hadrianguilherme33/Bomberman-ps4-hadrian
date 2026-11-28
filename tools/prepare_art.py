@@ -230,10 +230,18 @@ assert len(data)//32==680
 # Open the existing arch without altering the surrounding stonework.
 start=len(data)//32
 data.extend(data[20*32:36*32])
-for y in range(7,32):
-    for x in range(9,23):
-        if y<10 and (x<11 or x>20):continue
-        setpixel(start,4,x,y,1 if x in (9,22) else 0)
+# Remove the entire wood door, including the old brown side strips.
+# Keep grayscale arch stones intact. Black is palette index zero.
+for y in range(32):
+    warm=[x for x in range(32) if getpixel(20,4,x,y) in (9,10,11,12,13,14)]
+    if warm:
+        for x in range(min(warm),max(warm)+1):setpixel(start,4,x,y,0)
+    if y>=7:
+        for x in range(9,23):
+            if y<10 and (x<11 or x>20):continue
+            setpixel(start,4,x,y,0)
+for y in range(32):
+    assert not any(getpixel(start,4,x,y) in (9,10,11,12,13,14) for x in range(32))
 assert len(data)//32==696
 # High contrast collectible badges using native palette.
 for rows in (
@@ -283,7 +291,13 @@ for direction in (0,2):
             for x in range(16):
                 put(start,3,x,24-height+y,src[y*24//height][x])
 assert len(data)//32==944
-# Keep all fourteen original item icons in the ROM; effects are reserved for later.
+# Approved V0.1.0 power sheet: 15 native 16x16 transparent icons.
+# Palette index 0 is transparent; each icon uses its own existing palette.
+powers=zlib.decompress(base64.b64decode(Path("assets/powers-v010.b64").read_text()))
+assert len(powers)==15*128
+assert len(data)//32==944
+data.extend(powers)
+assert len(data)//32==1004
 words=struct.unpack(">"+"I"*(len(data)//4),data)
 s="#pragma once\nstatic const u16 art_pal[4][16]={\n"+",\n".join("{"+",".join(map(str,p))+"}" for p in palettes)+"\n};\n"
 s+="#define ART_TILES "+str(len(data)//32)+"\nstatic const u32 art_data[]={\n"
