@@ -299,7 +299,9 @@ assert len(data)//32==944
 data.extend(powers)
 assert len(data)//32==1084
 assert len({powers[i*128:(i+1)*128] for i in range(15)})==15
-assert len({powers[i*128:(i+1)*128] for i in range(30,35)})==5
+# Distinguish the two compressed poses by a second spark highlight.
+setpixel(1072,2,13,2,5)
+assert len({bytes(data[i*32:(i+4)*32]) for i in range(1064,1084,4)})==5
 words=struct.unpack(">"+"I"*(len(data)//4),data)
 s="#pragma once\nstatic const u16 art_pal[4][16]={\n"+",\n".join("{"+",".join(map(str,p))+"}" for p in palettes)+"\n};\n"
 s+="#define ART_TILES "+str(len(data)//32)+"\nstatic const u32 art_data[]={\n"
