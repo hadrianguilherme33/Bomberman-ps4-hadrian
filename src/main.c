@@ -1,7 +1,7 @@
 #include <genesis.h>
 #include "art.h"
 
-/* V0.1.0 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.1.1 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -17,7 +17,9 @@
 #define OPEN_DOOR 680
 #define ITEM_ART 944
 #define ITEM_COUNT 15
-static const u8 itemPalette[ITEM_COUNT]={1,3,1,2,2,2,1,1,2,2,1,2,1,0,2};
+#define ITEM_TOP 1004
+#define BOMB_ART 1064
+static const u8 powerCrates[ITEM_COUNT][2]={{3,1},{15,1},{4,1},{14,1},{7,1},{11,1},{3,3},{15,3},{7,3},{11,3},{3,5},{15,5},{7,5},{11,5},{9,7}};
 #define GAMEOVER_ART 704
 #define FUSE_SECONDS 2
 #define FLOOR 0
@@ -184,9 +186,14 @@ static void killPlayer(u16 i){
     a->alive=0;a->moving=0;a->death=playerDeathDuration();{u16 k;for(k=0;k<MAX_BOMBS;k++)bomb[k].passMask&=~(1<<i);}if(a->lives)a->lives--;drawHUD();
 }
 static void drawItem(s16 x,s16 y){
-    if(items[y][x]&&items[y][x]<=ITEM_COUNT&&!flames[y][x])image(BG_A,ITEM_ART+(items[y][x]-1)*4,2,2,itemPalette[items[y][x]-1],1+x*2,5+y*2);
+    if(items[y][x]&&items[y][x]<=ITEM_COUNT&&!flames[y][x]){
+        u16 offset=(items[y][x]-1)*4;
+        image(BG_B,ITEM_ART+offset,2,2,3,1+x*2,5+y*2);
+        image(BG_A,ITEM_TOP+offset,2,2,1,1+x*2,5+y*2);
+    }
 }
 static void blast(s16 x,s16 y,u8 mask){
+    if(items[y][x])drawCell(x,y);
     flames[y][x]=(u8)(hz/2);links[y][x]|=mask;drawFlame(x,y);
 }
 static void explode(u16 i){
@@ -247,7 +254,7 @@ static void collectItem(u16 i){
     if(!item||flames[y][x])return;
     if(item==1)a->capacity++;
     else if(item==2)a->range++;
-    items[y][x]=0;clearCell(x,y);
+    items[y][x]=0;clearCell(x,y);drawCell(x,y);
 }
 static void controls(void){
     u16 i;
@@ -454,8 +461,8 @@ static void render(void){
         }
     }
     for(i=0;i<MAX_BOMBS;i++){
-        u16 progress=0;if(bomb[i].active){u16 age=hz*FUSE_SECONDS-bomb[i].fuse;u16 interval=bomb[i].fuse>hz?hz/5:hz/12;progress=(age/interval)%4;if(bomb[i].fuse<hz/3)progress=4;}
-        sprite(i+7,X0+bomb[i].x*16,Y0+bomb[i].y*16,178+progress*4,3,2,FALSE,bomb[i].active);
+        u16 progress=0;if(bomb[i].active){u16 age=hz*FUSE_SECONDS-bomb[i].fuse;u16 interval=bomb[i].fuse>hz?hz/5:hz/12;progress=(age/interval)%4;if(bomb[i].fuse<hz/3)progress=3+(age/(hz/15))%2;}
+        sprite(i+7,X0+bomb[i].x*16,Y0+bomb[i].y*16,BOMB_ART+progress*4,1,2,FALSE,bomb[i].active);
     }
     VDP_updateSprites(NSPR,DMA_QUEUE);
 }
@@ -468,7 +475,7 @@ static void startLevel(void){
         flames[y][x]=0;links[y][x]=0;hidden[y][x]=0;items[y][x]=0;
     }
     for(i=0;i<sizeof(crates)/sizeof(crates[0]);i++)if(map[crates[i][1]][crates[i][0]]==FLOOR)map[crates[i][1]][crates[i][0]]=CRATE;
-    hidden[1][3]=1;hidden[1][15]=1;hidden[3][3]=2;hidden[3][15]=2;
+    for(i=0;i<ITEM_COUNT;i++)hidden[powerCrates[i][1]][powerCrates[i][0]]=i+1;
     for(y=0;y<H;y++)for(x=0;x<W;x++)drawCell(x,y);
     /* Architectural art above the arena, same source sheet. */
     for(x=1;x<39;x+=2)image(BG_B,16,2,2,0,x,3);

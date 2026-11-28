@@ -291,13 +291,15 @@ for direction in (0,2):
             for x in range(16):
                 put(start,3,x,24-height+y,src[y*24//height][x])
 assert len(data)//32==944
-# Approved V0.1.0 power sheet: 15 native 16x16 transparent icons.
-# Palette index 0 is transparent; each icon uses its own existing palette.
-powers=zlib.decompress(base64.b64decode(Path("assets/powers-v010.b64").read_text()))
-assert len(powers)==15*128
+# V0.1.1: source-approved golden badges and blue bomb frames.
+# 15 opaque underlays (PAL3), 15 transparent overlays (PAL1), five bombs (PAL1).
+powers=zlib.decompress(base64.b64decode(Path("assets/powers-v011.b64").read_text()))
+assert len(powers)==35*128
 assert len(data)//32==944
 data.extend(powers)
-assert len(data)//32==1004
+assert len(data)//32==1084
+assert len({powers[i*128:(i+1)*128] for i in range(15)})==15
+assert len({powers[i*128:(i+1)*128] for i in range(30,35)})==5
 words=struct.unpack(">"+"I"*(len(data)//4),data)
 s="#pragma once\nstatic const u16 art_pal[4][16]={\n"+",\n".join("{"+",".join(map(str,p))+"}" for p in palettes)+"\n};\n"
 s+="#define ART_TILES "+str(len(data)//32)+"\nstatic const u32 art_data[]={\n"
