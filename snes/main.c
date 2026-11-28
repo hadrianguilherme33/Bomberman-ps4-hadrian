@@ -306,7 +306,13 @@ static void explode(u16 i){
             items[ny][nx]=item;
         }else blast(nx,ny,(1<<((d+2)&3))|(k<reach[d]?(1<<d):0));
     }
-    for(j=0;j<MAX_BOMBS;j++)if(bomb[j].active&&bomb[j].motion!=2&&flames[bombGroundY(&bomb[j])][bombGroundX(&bomb[j])])explode(j);
+    for(j=0;j<MAX_BOMBS;j++){
+        Bomb *other=&bomb[j];
+        if(other->active&&other->motion!=2){
+            nx=bombGroundX(other);ny=bombGroundY(other);
+            if(flames[ny][nx])explode(j);
+        }
+    }
 }
 static void detonateOldest(u16 i){
     u16 j,slot=MAX_BOMBS,age=0;
@@ -339,7 +345,10 @@ static void bombsUpdate(void){
         Bomb *q=&bomb[i];
         if(q->motion){s16 ox=bombGroundX(q),oy=bombGroundY(q);u8 motion=q->motion;moveBomb(q);if(ox!=bombGroundX(q)||oy!=bombGroundY(q)||motion!=q->motion)forecastDirty=1;}
         if(!q->remote&&q->fuse)q->fuse--;
-        if(q->motion!=2&&(flames[bombGroundY(q)][bombGroundX(q)]||(!q->remote&&!q->fuse)))explode(i);
+        if(q->motion!=2){
+            s16 bx=bombGroundX(q),by=bombGroundY(q);
+            if(flames[by][bx]||(!q->remote&&!q->fuse))explode(i);
+        }
     }
 }
 /* Shared screen: when either live player has precision, show the union of
@@ -677,7 +686,8 @@ static void monsters(void){
             }
         }
 contact:
-        if(flames[cy(a)][cx(a)]){a->alive=0;a->moving=0;a->jump=0;a->death=deathDuration();continue;}
+        {s16 bx=cx(a),by=cy(a);
+        if(flames[by][bx]){a->alive=0;a->moving=0;a->jump=0;a->death=deathDuration();continue;}}
         for(j=0;j<2;j++)if(player[j].alive&&enemyContact(i,&player[j]))killPlayer(j);
     }
 }
@@ -867,7 +877,10 @@ int main(void){
             frames++;tickDeaths();controls();
             if(endState==4){render();portFrame();continue;}
             bombsUpdate();monsters();updateForecast();
-            for(i=0;i<2;i++)if(player[i].alive&&flames[cy(&player[i])][cx(&player[i])])killPlayer(i);
+            for(i=0;i<2;i++)if(player[i].alive){
+                s16 bx=cx(&player[i]),by=cy(&player[i]);
+                if(flames[by][bx])killPlayer(i);
+            }
             if(++secondTick>=hz){
                 secondTick=0;if(seconds)seconds--;
                 if(!seconds){
