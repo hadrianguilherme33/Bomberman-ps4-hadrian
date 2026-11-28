@@ -13,11 +13,13 @@ jobs:
         uses: actions/checkout@v4
       - name: Decode and validate original sprite tiles
         run: python3 tools/prepare_art.py
+      - name: Test collision and bomb escape rules
+        run: python3 tools/test_collision.py
       - name: Compile with SGDK
         run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" ghcr.io/stephane-d/sgdk:latest
       - name: Upload compiled ROM
         uses: actions/upload-artifact@v4
         with:
-          name: arena-rom-v0.0.8
+          name: arena-rom-v0.0.9
           path: out/rom.bin
           if-no-files-found: error

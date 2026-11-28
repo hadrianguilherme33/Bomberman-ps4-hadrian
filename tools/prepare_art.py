@@ -258,6 +258,22 @@ assert len(approved)==28*192
 assert len(data)//32==740
 data.extend(approved)
 assert len(data)//32==908
+# Reuse existing left-facing cels. Match each right-facing counterpart's
+# actual opaque bounds using nearest-neighbour sampling, not a new drawing.
+def bounds(px):
+    points=[(x,y) for y,row in enumerate(px) for x,c in enumerate(row) if c]
+    assert points
+    return min(x for x,y in points),min(y for x,y in points),max(x for x,y in points),max(y for x,y in points)
+for frame in range(4):
+    left=740+(12+frame)*6;right=740+(4+frame)*6
+    src=pixels(left,3);ref=pixels(right,3)
+    x0,y0,x1,y1=bounds(src);rx0,ry0,rx1,ry1=bounds(ref)
+    width=rx1-rx0+1;height=ry1-ry0+1
+    box(left,3,0,0,16,24,0)
+    for y in range(height):
+        for x in range(width):
+            setpixel(left,3,rx0+x,ry0+y,src[y0+min(y1-y0,(2*y+1)*(y1-y0+1)//(2*height))][x0+min(x1-x0,(2*x+1)*(x1-x0+1)//(2*width))])
+    assert bounds(pixels(left,3))==bounds(ref)
 # Derived directional bomb placement: compress only the approved front/back poses.
 for direction in (0,2):
     src=pixels(740+direction*24,3)

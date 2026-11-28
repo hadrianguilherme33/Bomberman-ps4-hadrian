@@ -1,7 +1,7 @@
 #include <genesis.h>
 #include "art.h"
 
-/* V0.0.8 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.0.9 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -36,8 +36,8 @@ static u8 endState,doorOpen,exitPlayer;
 static u16 screenTick;
 static u8 hidden[H][W],items[H][W];
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
-typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat;u16 credit,inv,death,place;} Actor;
-typedef struct {s16 x,y;u16 fuse;u8 active,passMask,owner,range;} Bomb;
+typedef struct {s16 x,y,tx,ty;u8 dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat;u16 credit,inv,death;} Actor;
+typedef struct {s16 x,y;u16 fuse;u8 active,passMask,exitMask,owner,range;} Bomb;
 static Actor player[2], enemy[5];
 static Bomb bomb[MAX_BOMBS];
 static u8 visits[MONSTERS][H][W];
@@ -74,7 +74,7 @@ static void drawHUD(void){
     {u16 k;for(k=0;k<5;k++)image(BG_A,CLOCK_GLYPH+2*(clock[k]==':'?10:clock[k]-'0'),1,2,3,24+k,1);}
 }
 static void actorAt(Actor *a,s16 x,s16 y){
-    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;a->place=0;
+    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;
 }
 static bool blocked(s16 x,s16 y){
     u16 i;if(!inside(x,y)||map[y][x]!=FLOOR)return TRUE;
@@ -99,44 +99,60 @@ static void move(Actor *a,u16 speed){
     }
     a->credit=credit%unit;
 }
-/* Player coordinates are independent of the tile lattice. A 12x12
- * collision box is centered on the feet tile. A bomb may be exited,
- * but not entered again after the box has cleared it. */
+/* Collision uses a 14x15 foot box inside the 16x16 ground cell.
+ * Bombs occupy the whole cell, independently of sprite transparency.
+ * Each initially overlapping player can leave. Once their center exits,
+ * they cannot go back into that cell, even before the foot box clears. */
 static bool overlaps(s16 x,s16 y,s16 bx,s16 by){
-    return absv(x-bx)<12&&absv(y-by)<12;
+    return x+1<bx+16&&x+15>bx&&y+1<by+16&&y+16>by;
+}
+static bool centerInBomb(s16 x,s16 y,const Bomb *b){
+    return ((x+8)>>4)==b->x&&((y+8)>>4)==b->y;
+}
+static bool terrainWalk(s16 x,s16 y){
+    s16 tx,ty;
+    for(ty=(y+1)>>4;ty<=((y+15)>>4);ty++)
+        for(tx=(x+1)>>4;tx<=((x+14)>>4);tx++)
+            if(!inside(tx,ty)||map[ty][tx]!=FLOOR)return FALSE;
+    return TRUE;
 }
 static bool canWalk(u16 i,s16 x,s16 y){
     Actor *a=&player[i],*b=&player[1-i];
-    s16 tx,ty;u16 k;
-    for(ty=(y+2)>>4;ty<=((y+13)>>4);ty++)
-        for(tx=(x+2)>>4;tx<=((x+13)>>4);tx++)
-            if(!inside(tx,ty)||map[ty][tx]!=FLOOR)return FALSE;
+    u16 k;u8 bit=1<<i;
+    if(!terrainWalk(x,y))return FALSE;
     for(k=0;k<MAX_BOMBS;k++)if(bomb[k].active){
-        s16 bx=bomb[k].x*16,by=bomb[k].y*16;
-        if(!(bomb[k].passMask&(1<<i))&&overlaps(x,y,bx,by))return FALSE;
+        Bomb *q=&bomb[k];
+        if(!overlaps(x,y,q->x*16,q->y*16))continue;
+        if(!(q->passMask&bit))return FALSE;
+        if((q->exitMask&bit)&&centerInBomb(x,y,q))return FALSE;
     }
     if(b->alive&&absv(x-b->x)<12&&absv(y-b->y)<12&&
         absv(x-b->x)+absv(y-b->y)<absv(a->x-b->x)+absv(a->y-b->y))return FALSE;
     return TRUE;
 }
 static void updateBombPass(u16 i){
-    u16 k;
-    for(k=0;k<MAX_BOMBS;k++)if(bomb[k].active&&(bomb[k].passMask&(1<<i))&&
-        !overlaps(player[i].x,player[i].y,bomb[k].x*16,bomb[k].y*16))
-        bomb[k].passMask&=~(1<<i);
+    u16 k;u8 bit=1<<i;
+    for(k=0;k<MAX_BOMBS;k++)if(bomb[k].active&&(bomb[k].passMask&bit)){
+        Bomb *q=&bomb[k];
+        if(!centerInBomb(player[i].x,player[i].y,q))q->exitMask|=bit;
+        if(!overlaps(player[i].x,player[i].y,q->x*16,q->y*16)){
+            q->passMask&=~bit;q->exitMask&=~bit;
+        }
+    }
 }
 static bool pixelStep(u16 i,u8 d){
     Actor *a=&player[i];
     s16 x=a->x+dx[d],y=a->y+dy[d],delta;
     if(!canWalk(i,x,y)){
-        /* Only assist alignment near a corridor mouth, never after release. */
+        /* Align only against terrain; a bomb does not cause side-sliding. */
+        if(terrainWalk(x,y))return FALSE;
         if(dx[d]){
             delta=((a->y+8)&~15)-a->y;
-            if(!delta||absv(delta)>6)return FALSE;
+            if(!delta||absv(delta)>8)return FALSE;
             x=a->x;y=a->y+(delta>0?1:-1);
         }else{
             delta=((a->x+8)&~15)-a->x;
-            if(!delta||absv(delta)>6)return FALSE;
+            if(!delta||absv(delta)>8)return FALSE;
             x=a->x+(delta>0?1:-1);y=a->y;
         }
         if(!canWalk(i,x,y))return FALSE;
@@ -145,7 +161,6 @@ static bool pixelStep(u16 i,u8 d){
     updateBombPass(i);return TRUE;
 }
 static u16 playerDeathDuration(void){return hz*5/2;}
-static u16 placeDuration(void){return hz/4;}
 static u16 deathDuration(void){return (hz*4)/5;}
 static u16 deathFrame(const Actor *a){
     u16 f=(deathDuration()-a->death)*4/deathDuration();
@@ -164,7 +179,7 @@ static bool dying(void){
 }
 static void killPlayer(u16 i){
     Actor *a=&player[i];if(!a->alive||a->inv)return;
-    a->alive=0;a->moving=0;a->death=playerDeathDuration();a->place=0;{u16 k;for(k=0;k<MAX_BOMBS;k++)bomb[k].passMask&=~(1<<i);}if(a->lives)a->lives--;drawHUD();
+    a->alive=0;a->moving=0;a->death=playerDeathDuration();{u16 k;for(k=0;k<MAX_BOMBS;k++)bomb[k].passMask&=~(1<<i);}if(a->lives)a->lives--;drawHUD();
 }
 static void drawItem(s16 x,s16 y){
     if(items[y][x]&&!flames[y][x])image(BG_A,ITEM_ART+(items[y][x]-1)*4,2,2,3,1+x*2,5+y*2);
@@ -218,8 +233,11 @@ static bool putBomb(u16 i){
     if(used>=player[i].capacity||slot==MAX_BOMBS)return FALSE;
     bomb[slot].x=x;bomb[slot].y=y;bomb[slot].active=1;
     bomb[slot].owner=i;bomb[slot].range=player[i].range;
-    bomb[slot].fuse=hz*FUSE_SECONDS;bomb[slot].passMask=0;
-    for(j=0;j<2;j++)if(player[j].alive&&overlaps(player[j].x,player[j].y,x*16,y*16))bomb[slot].passMask|=1<<j;
+    bomb[slot].fuse=hz*FUSE_SECONDS;bomb[slot].passMask=0;bomb[slot].exitMask=0;
+    for(j=0;j<2;j++)if(player[j].alive&&overlaps(player[j].x,player[j].y,x*16,y*16)){
+        bomb[slot].passMask|=1<<j;
+        if(!centerInBomb(player[j].x,player[j].y,&bomb[slot]))bomb[slot].exitMask|=1<<j;
+    }
     return TRUE;
 }
 static void collectItem(u16 i){
@@ -241,8 +259,7 @@ static void controls(void){
             oldPad[i]=pad;continue;
         }
         if(a->inv)a->inv--;
-        if(a->place)a->place--;
-        if((pressed&(BUTTON_A|BUTTON_B|BUTTON_C))&&putBomb(i))a->place=placeDuration();
+        if(pressed&(BUTTON_A|BUTTON_B|BUTTON_C))putBomb(i);
         {
             u8 d=4;
             if(pad&BUTTON_UP)d=0;
@@ -355,11 +372,6 @@ static void render(void){
             u16 f;elapsed=playerDeathDuration()-a->death;
             f=(elapsed*6)/hz;if(f>4)f=4;
             t=NEW_PLAYER+(19+f)*6;visible=TRUE;
-        }else if(a->place&&!a->moving){
-            u16 f=(placeDuration()-a->place)*3/placeDuration();
-            if(f>2)f=2;
-            if(a->dir==0||a->dir==2)t=PLACE_VERT+(a->dir==2?18:0)+f*6;
-            else {t=NEW_PLAYER+(16+f)*6;flip=a->dir==3;}
         }else{
             u16 f=a->moving?(a->walk/4)%4:0;
             t=NEW_PLAYER+(a->dir*4+f)*6;
@@ -417,7 +429,7 @@ static void startLevel(void){
     image(BG_B,226,10,3,1,0,0);image(BG_B,256,10,3,2,11,0);
     image(BG_B,286,10,3,0,22,0);image(BG_B,316,6,3,0,34,0);
     for(i=0;i<2;i++){actorAt(&player[i],i?17:1,1);player[i].lives=2;player[i].capacity=1;player[i].range=1;}
-    for(i=0;i<MAX_BOMBS;i++){bomb[i].active=0;bomb[i].passMask=0;bomb[i].x=0;bomb[i].y=0;}
+    for(i=0;i<MAX_BOMBS;i++){bomb[i].active=0;bomb[i].passMask=0;bomb[i].exitMask=0;bomb[i].x=0;bomb[i].y=0;}
     for(i=0;i<5;i++){for(y=0;y<H;y++)for(x=0;x<W;x++)visits[i][y][x]=0;actorAt(&enemy[i],enemyStart[i][0],enemyStart[i][1]);enemy[i].wait=i<2?(u8)(20+i*4):0;enemy[i].dir=(u8)(rng()>>14);}
     oldPad[0]=JOY_readJoypad(JOY_1);oldPad[1]=JOY_readJoypad(JOY_2);
     drawHUD();
