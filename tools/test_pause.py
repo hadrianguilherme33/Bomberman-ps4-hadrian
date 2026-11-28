@@ -16,6 +16,7 @@ typedef uint16_t u16;
 #define DMA_QUEUE 0
 static u16 pads[2],oldPad[2];
 static bool gamePaused,shown;
+static unsigned char partySize=2;
 static struct {bool alive;} player[2];
 static u16 JOY_readJoypad(int i){return pads[i];}
 static void pauseSprites(bool b){shown=b;}
@@ -28,6 +29,8 @@ int main(void){
  assert(pauseGate()&&gamePaused);pads[0]=0;assert(pauseGate());
  pads[1]=BUTTON_START;assert(pauseGate()&&!gamePaused&&!shown);assert(!pauseGate());
  pads[1]=0;oldPad[1]=0;player[1].alive=false;pads[1]=BUTTON_START;assert(!pauseGate());
+ partySize=1;pads[0]=BUTTON_START;oldPad[0]=0;assert(pauseGate()&&gamePaused);
+ pads[0]=0;pads[1]=BUTTON_START;oldPad[1]=0;assert(pauseGate()&&gamePaused);
  return 0;
 }
 '''

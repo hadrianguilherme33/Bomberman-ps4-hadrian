@@ -41,3 +41,6 @@ Start from a live player toggles complete pause; either player resumes, dead pla
 
 ## V0.1.5
 Universal ground-space AABB contact: player and slime 12x12, skeleton 14x14, centered on the 16px floor anchor. Shared edge is safe; positive overlap damages, independently of visual head height, animation and jumping. All previous movement and reservations remain unchanged. Both late flame stages retain every original opaque pixel and brighten progressively, no transparency holes; duration remains 33 NTSC / 28 PAL frames. Tests cover all directions, both players, every enemy, overlap thresholds and a trapped skeleton.
+
+## V0.1.6 — Master Bomberman (Mega Drive)
+Independent of the abandoned SNES branch; native SGDK 320x224. New illustrated five-region world, native title/menu overlays, approved character cels, solo/co-op selection, frame-animated stage introduction with automatic start, strict teammate collision, bomb placement after movement. One existing stage; completion shows the locked next stage (not yet playable), no stage skipping. In-session progress only, no SRAM or password yet. No audio. The build includes native art previews. Emulator verification remains necessary.

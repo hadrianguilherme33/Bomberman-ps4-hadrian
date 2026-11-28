@@ -60,7 +60,19 @@ int main(void){
  reset();assert(putBomb(0));for(int n=0;n<16;n++)assert(pixelStep(0,1));assert(putBomb(0));
  for(int n=0;n<16;n++)assert(pixelStep(0,1));assert(putBomb(0));
  assert(!canWalk(0,95,80));
- puts("PASS: all four exits, reentry, corners, second player, walls, crates, alignment and multiple bombs");
+ /* Every face of a live teammate blocks positive overlap, edge contact is OK. */
+ for(int d=0;d<4;d++){
+  reset();player[1].alive=1;player[1].x=80+dx[d]*16;player[1].y=80+dy[d]*16;
+  for(int k=0;k<4;k++)assert(pixelStep(0,d));
+  assert(!pixelStep(0,d));assert(pixelStep(0,(d+2)&3));
+ }
+ reset();player[1].alive=1;player[1].x=80;player[1].y=80;
+ assert(pixelStep(0,1));assert(!pixelStep(0,3)); /* overlapping legacy spawn can escape */
+ reset();player[0].x=87;assert(putBomb(0)&&bomb[0].x==5);
+ reset();player[0].x=88;assert(putBomb(0)&&bomb[0].x==6);
+ reset();player[0].y=88;assert(putBomb(0)&&bomb[0].y==6);
+ reset();player[0].x=88;map[5][6]=STONE;assert(!putBomb(0));
+ puts("PASS: original bomb exits plus teammate collision and exact center placement");
  return 0;
 }
 '''

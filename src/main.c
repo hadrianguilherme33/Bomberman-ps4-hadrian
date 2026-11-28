@@ -1,7 +1,8 @@
 #include <genesis.h>
 #include "art.h"
+#include "scenes.h"
 
-/* V0.1.5 - Castelo Esquecido. Original extracted art, two local players. */
+/* Master Bomberman V0.1.6 - native Mega Drive, original gameplay engine. */
 #define W 19
 #define H 11
 #define X0 8
@@ -13,6 +14,8 @@
 #define NSPR (13+MAX_BOMBS)
 #define PAUSE_COUNT 5
 #define SAT_COUNT (NSPR+PAUSE_COUNT)
+#define INTRO_COUNT 24
+#define SCENE_OBJECT_BASE (SCENE_MAP_TILES+SCENE_OVERLAY_MAX)
 #define FADE_ART 1106
 #define PAUSE_ART 1234
 #define P_ART 1084
@@ -46,7 +49,7 @@ static u8 map[H][W], flames[H][W], links[H][W];
 static u16 frames, seconds, hz, secondTick, seed=0x5a17;
 static u8 endState,doorOpen,exitPlayer;
 static u16 screenTick;
-static u8 gamePaused;
+static u8 gamePaused,partySize=2,campaignStage=1,menuChoice,sceneFrame=255;
 static u8 hidden[H][W],items[H][W],forecast[H][W];
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
 static u8 forecastDirty=1,forecastEnabled;
@@ -89,7 +92,8 @@ static void drawFlame(s16 x,s16 y){
 static void drawHUD(void){
     char num[2]={'0',0}, clock[6]={'0','0',':','0','0',0};
     num[0]='0'+player[0].lives; VDP_drawText(num,8,1);
-    num[0]='0'+player[1].lives; VDP_drawText(num,19,1);
+    num[0]=partySize==2?'0'+player[1].lives:'-'; VDP_drawText(num,19,1);
+    VDP_drawText("1/5",35,1);
     clock[0]='0'+seconds/600;clock[1]='0'+(seconds/60)%10;clock[3]='0'+(seconds%60)/10;clock[4]='0'+seconds%10;
     {u16 k;for(k=0;k<5;k++)image(BG_A,CLOCK_GLYPH+2*(clock[k]==':'?10:clock[k]-'0'),1,2,3,24+k,1);}
 }
@@ -147,8 +151,13 @@ static bool canWalk(u16 i,s16 x,s16 y){
         if(!(q->passMask&bit))return FALSE;
         if((q->exitMask&bit)&&centerInBomb(x,y,q))return FALSE;
     }
-    if(b->alive&&absv(x-b->x)<12&&absv(y-b->y)<12&&
-        absv(x-b->x)+absv(y-b->y)<absv(a->x-b->x)+absv(a->y-b->y))return FALSE;
+    if(b->alive){
+        s16 nx=12-absv(x-b->x),ny=12-absv(y-b->y);
+        s16 ox=12-absv(a->x-b->x),oy=12-absv(a->y-b->y);
+        /* Strict ground AABB: a shared edge is safe, overlap is not.
+         * If a legacy spawn overlaps, only a move reducing the overlap escapes. */
+        if(nx>0&&ny>0&&(ox<=0||oy<=0||nx*ny>=ox*oy))return FALSE;
+    }
     return TRUE;
 }
 static void updateBombPass(u16 i){
@@ -404,18 +413,17 @@ static void controls(void){
     u16 i;
     for(i=0;i<2;i++){
         Actor *a=&player[i];u16 pad=JOY_readJoypad(i?JOY_2:JOY_1),pressed=pad&~oldPad[i];
+        if(i>=partySize){oldPad[i]=pad;continue;}
         if(!a->alive){
             if(!a->death&&a->lives&&(pressed&BUTTON_START)){
                 s16 x=i?17:1,y=1;
-                if(!blocked(x,y)&&!flames[y][x]){actorAt(a,x,y);a->inv=hz*10;}
+                if(!blocked(x,y)&&!flames[y][x]&&(!player[1-i].alive||absv(player[1-i].x-x*16)>=12||absv(player[1-i].y-y*16)>=12)){actorAt(a,x,y);a->inv=hz*10;}
             }
             oldPad[i]=pad;continue;
         }
         if(a->inv)a->inv--;
         /* A=Square, B=Circle, C=Cross (configure in emulator). */
-        if(pressed&BUTTON_B)putBomb(i);
-        if(pressed&BUTTON_A)punchBomb(i);
-        if(pressed&BUTTON_C)detonateOldest(i);
+        /* Resolve direction and movement before placing at the current center. */
         {
             u8 d=4;
             if(pad&BUTTON_UP)d=0;
@@ -437,6 +445,9 @@ static void controls(void){
                 if(a->credit||a->moving)a->moving=1;
             }else a->credit=0;
         }
+        if(pressed&BUTTON_B)putBomb(i);
+        if(pressed&BUTTON_A)punchBomb(i);
+        if(pressed&BUTTON_C)detonateOldest(i);
         collectItem(i);oldPad[i]=pad;
     }
 }
@@ -677,11 +688,38 @@ contact:
     }
 }
 static void sprite(u16 i,s16 x,s16 y,u16 tile,u16 p,u8 h,bool flip,bool show){
-    VDP_setSpriteFull(i+PAUSE_COUNT,show?x:-32,show?y:-32,SPRITE_SIZE(2,h),TILE_ATTR_FULL(p,1,0,flip,BASE+tile),i==NSPR-1?0:i+PAUSE_COUNT+1);
+    u16 offset=PAUSE_COUNT+(endState==5?INTRO_COUNT:0);
+    VDP_setSpriteFull(i+offset,show?x:-32,show?y:-32,SPRITE_SIZE(2,h),TILE_ATTR_FULL(p,1,0,flip,BASE+tile),i==NSPR-1?0:i+offset+1);
 }
 static void pauseSprites(bool show){
     u16 i;
     for(i=0;i<PAUSE_COUNT;i++)VDP_setSpriteFull(i,show?120+i*16:-32,show?104:-32,SPRITE_SIZE(2,2),TILE_ATTR_FULL(3,1,0,0,BASE+PAUSE_ART+i*4),i+1);
+}
+/* Each letter has a native 16x16 cel and an independently delayed trajectory.
+ * The existing actor renderer continues below it; the simulation stays frozen. */
+static u16 introGlyph(char ch){
+    u16 k;for(k=0;intro_chars[k];k++)if(intro_chars[k]==ch)return BASE+ART_TILES+k*4;
+    return 0;
+}
+static void introLine(const char *s,u16 row,u16 first,u16 delay){
+    u16 i,n=0,t=(u16)((u32)screenTick*60/hz);s16 p,y,x;
+    while(s[n])n++;
+    for(i=0;i<n;i++){
+        p=(s16)t-(s16)(delay+i*2);y=(s16)row;x=160-(s16)n*8+i*16;
+        if(p>=0&&p<24){s16 q=24-p;y-=q*q/3;}
+        else if(p>=24&&p<34){static const s8 bounce[10]={0,-3,-5,-6,-5,-4,-3,-2,-1,0};y+=bounce[p-24];}
+        else if(p>=115){s16 q=p-115;y+=q*q/4-4*q;}
+        if(s[i]==' '||p<0||p>=159||y<-15||y>223)
+            VDP_setSpriteFull(first+i,-32,-32,SPRITE_SIZE(2,2),0,first+i+1);
+        else VDP_setSpriteFull(first+i,x,y,SPRITE_SIZE(2,2),TILE_ATTR_FULL(3,1,0,0,introGlyph(s[i])),first+i+1);
+    }
+}
+static void introSprites(void){
+    u16 i;
+    introLine("CASTELO",75,0,0);
+    introLine("ESQUECIDO",96,7,8);
+    introLine("FASE 1/5",124,16,18);
+    for(i=0;i<PAUSE_COUNT;i++)VDP_setSpriteFull(INTRO_COUNT+i,-32,-32,SPRITE_SIZE(2,2),0,INTRO_COUNT+i+1);
 }
 static void render(void){
     u16 i,t;Actor *a;
@@ -732,11 +770,21 @@ static void render(void){
         }
         sprite(i+9,X0+x,Y0+y-lift,tile,pal,2,FALSE,q->active);
     }
-    VDP_updateSprites(SAT_COUNT,DMA_QUEUE);
+    if(endState==5){introSprites();VDP_updateSprites(SAT_COUNT+INTRO_COUNT,DMA_QUEUE);}
+    else VDP_updateSprites(SAT_COUNT,DMA_QUEUE);
+}
+static void hideSprites(void);
+static void loadGameArt(void){
+    u16 i;
+    for(i=0;i<4;i++)PAL_setPalette(i,art_pal[i],CPU);
+    VDP_loadTileData(art_data,BASE,ART_TILES,DMA);
+    VDP_loadTileData(intro_data,BASE+ART_TILES,INTRO_TILES,DMA);
+    VDP_setTextPalette(PAL1);
 }
 static void startLevel(void){
     u16 x,y,i;
-    VDP_clearPlane(BG_A,TRUE);VDP_clearPlane(BG_B,TRUE);
+    VDP_setEnable(FALSE);hideSprites();SYS_doVBlankProcess();
+    VDP_clearPlane(BG_A,TRUE);VDP_clearPlane(BG_B,TRUE);loadGameArt();
     gamePaused=0;pauseSprites(FALSE);forecastDirty=1;forecastEnabled=0;
     frames=0;seconds=180;secondTick=0;endState=0;doorOpen=0;bombSerial=0;
     for(y=0;y<H;y++)for(x=0;x<W;x++){
@@ -754,55 +802,102 @@ static void startLevel(void){
     /* The four original HUD panels, adapted to the display resolution. */
     image(BG_B,226,10,3,1,0,0);image(BG_B,256,10,3,2,11,0);
     image(BG_B,286,10,3,0,22,0);image(BG_B,316,6,3,0,34,0);
-    for(i=0;i<2;i++){actorAt(&player[i],i?17:1,1);player[i].lives=2;player[i].capacity=1;player[i].range=1;}
+    for(i=0;i<2;i++){actorAt(&player[i],i?17:1,1);player[i].lives=i<partySize?2:0;player[i].alive=i<partySize;player[i].capacity=1;player[i].range=1;}
     for(i=0;i<MAX_BOMBS;i++){bomb[i].active=0;bomb[i].passMask=0;bomb[i].exitMask=0;bomb[i].x=0;bomb[i].y=0;}
     for(i=0;i<5;i++){for(y=0;y<H;y++)for(x=0;x<W;x++)visits[i][y][x]=0;actorAt(&enemy[i],enemyStart[i][0],enemyStart[i][1]);enemy[i].wait=i<2?(u8)(20+i*4):0;enemy[i].dir=(u8)(rng()>>14);}
     oldPad[0]=JOY_readJoypad(JOY_1);oldPad[1]=JOY_readJoypad(JOY_2);
-    drawHUD();
+    drawHUD();VDP_setEnable(TRUE);
 }
-/* Intermission cards use the game's own graphics, not ripped assets. */
+/* All scenes are native tiles, separate from the gameplay VRAM bank.
+ * The actual illustrated world is shared by title and campaign, not redrawn. */
 static void hideSprites(void){
-    u16 i;pauseSprites(FALSE);for(i=0;i<NSPR;i++)sprite(i,-32,-32,0,0,2,FALSE,FALSE);
-    VDP_updateSprites(SAT_COUNT,DMA_QUEUE);
+    u16 i;
+    for(i=0;i<SAT_COUNT+INTRO_COUNT;i++)VDP_setSpriteFull(i,-32,-32,SPRITE_SIZE(2,2),0,i==SAT_COUNT+INTRO_COUNT-1?0:i+1);
+    VDP_updateSprites(SAT_COUNT+INTRO_COUNT,DMA_QUEUE);
+}
+static void drawScene(u8 which){
+    u16 i,x,y,attr;
+    VDP_setEnable(FALSE);hideSprites();SYS_doVBlankProcess();
+    VDP_clearPlane(BG_A,TRUE);VDP_clearPlane(BG_B,TRUE);
+    for(i=0;i<4;i++)PAL_setPalette(i,scene_pal[i],CPU);
+    VDP_loadTileData(scene_map_data,BASE,SCENE_MAP_TILES,DMA);
+    VDP_loadTileData(scene_overlays[which],BASE+SCENE_MAP_TILES,scene_overlay_counts[which],DMA);
+    VDP_loadTileData(scene_cursor_data,BASE+SCENE_OBJECT_BASE+48,4,DMA);
+    for(y=0;y<28;y++)for(x=0;x<40;x++){
+        attr=scene_map_attr[y*40+x];
+        VDP_setTileMapXY(BG_B,TILE_ATTR_FULL(attr>>13,0,0,0,BASE+(attr&2047)),x,y);
+        attr=scene_overlay_maps[which][y*40+x];
+        if(attr)VDP_setTileMapXY(BG_A,TILE_ATTR_FULL(3,0,0,0,BASE+SCENE_MAP_TILES+attr),x,y);
+    }
+    sceneFrame=255;VDP_setEnable(TRUE);
 }
 static void card(u8 state){
-    u16 x,y;
-    VDP_clearPlane(BG_A,TRUE);VDP_clearPlane(BG_B,TRUE);hideSprites();
-    for(x=8;x<32;x+=2){image(BG_B,16,2,2,0,x,5);image(BG_B,16,2,2,0,x,20);}
-    for(y=7;y<20;y+=2){image(BG_B,16,2,2,0,8,y);image(BG_B,16,2,2,0,30,y);}
-    if(state==3){
-        VDP_drawText("CASTELO ESQUECIDO",12,7);
-        for(y=9;y<17;y+=2)for(x=10;x<30;x+=2)image(BG_B,16,2,2,0,x,y);
-        image(BG_B,36,2,4,0,11,10);image(BG_B,36,2,4,0,27,10);
-        image(BG_B,50,2,3,0,14,10);image(BG_B,50,2,3,0,24,10);
-        image(BG_B,44,2,3,0,16,12);image(BG_B,44,2,3,0,22,12);
-        image(BG_B,20,4,4,0,18,13);
-        VDP_drawText("CASTELO 1/5",14,18);
-        VDP_drawText("FASE 1-1",16,19);
-        VDP_drawText("START",17,23);
-    }else if(state==1){
+    if(state==8)drawScene(0);
+    else if(state==6)drawScene(1);
+    else if(state==7)drawScene(2);
+    else if(state==3)drawScene(3);
+    else if(state==2)drawScene(4);
+    else{
+        u16 x,y;
+        VDP_setEnable(FALSE);hideSprites();SYS_doVBlankProcess();
+        VDP_clearPlane(BG_A,TRUE);VDP_clearPlane(BG_B,TRUE);loadGameArt();
+        for(x=8;x<32;x+=2){image(BG_B,16,2,2,0,x,5);image(BG_B,16,2,2,0,x,20);}
+        for(y=7;y<20;y+=2){image(BG_B,16,2,2,0,8,y);image(BG_B,16,2,2,0,30,y);}
         for(x=0;x<9;x++)image(BG_A,GAMEOVER_ART+x*4,2,2,3,11+x*2,10);
         image(BG_B,PLAYER_DEATH+18,2,3,1,16,14);
-        image(BG_B,PLAYER_DEATH+42,2,3,2,22,14);
-        VDP_drawText("START - TENTAR DE NOVO",9,18);
-    }else{
-        VDP_drawText("PORTA ATRAVESSADA",11,9);
-        VDP_drawText("FASE 1-1 CONCLUIDA",11,12);
-        VDP_drawText("CASTELO 2/5 - FASE 1-2",9,15);
-        VDP_drawText("EM DESENVOLVIMENTO",11,17);
-        VDP_drawText("START - REINICIAR",11,19);
+        if(partySize==2)image(BG_B,PLAYER_DEATH+42,2,3,2,22,14);
+        VDP_drawText("START - TENTAR DE NOVO",9,18);VDP_setEnable(TRUE);
     }
 }
 static void showCard(u8 state){
-    endState=state;screenTick=0;card(state);
+    endState=state;screenTick=0;menuChoice=0;card(state);
     oldPad[0]=JOY_readJoypad(JOY_1)|JOY_readJoypad(JOY_2);
+}
+static void sceneObject(u16 i,s16 x,s16 y,u16 size,u16 tile,bool show){
+    VDP_setSpriteFull(i,show?x:-32,show?y:-32,size,TILE_ATTR_FULL(3,1,0,0,BASE+SCENE_OBJECT_BASE+tile),i==4?0:i+1);
+}
+static void sceneActors(void){
+    u16 f=(screenTick/(hz/8))%4;bool mapScreen=endState==3||endState==2;
+    if(endState==1)return;
+    if(sceneFrame!=f){
+        if(mapScreen){
+            VDP_loadTileData(scene_small_data[f][0],BASE+SCENE_OBJECT_BASE,6,DMA);
+            VDP_loadTileData(scene_small_data[f][1],BASE+SCENE_OBJECT_BASE+24,6,DMA);
+        }else{
+            VDP_loadTileData(scene_big_data[f][0],BASE+SCENE_OBJECT_BASE,24,DMA);
+            VDP_loadTileData(scene_big_data[f][1],BASE+SCENE_OBJECT_BASE+24,24,DMA);
+        }
+        sceneFrame=f;
+    }
+    if(mapScreen){
+        s16 shift=campaignStage==2?5:0;
+        sceneObject(0,44+shift,57,SPRITE_SIZE(2,3),0,TRUE);
+        sceneObject(1,62+shift,60,SPRITE_SIZE(2,3),24,partySize==2);
+        sceneObject(2,-32,-32,SPRITE_SIZE(2,2),0,FALSE);
+        sceneObject(3,-32,-32,SPRITE_SIZE(2,2),0,FALSE);
+    }else{
+        sceneObject(0,8,156,SPRITE_SIZE(4,4),0,TRUE);
+        sceneObject(1,8,188,SPRITE_SIZE(4,2),16,TRUE);
+        sceneObject(2,280,156,SPRITE_SIZE(4,4),24,TRUE);
+        sceneObject(3,280,188,SPRITE_SIZE(4,2),40,TRUE);
+    }
+    if(endState==6)sceneObject(4,37+((screenTick/(hz/8))&1)*3,menu_y[menuChoice]-1,SPRITE_SIZE(2,2),48,TRUE);
+    else if(endState==7)sceneObject(4,53+((screenTick/(hz/8))&1)*3,player_y[menuChoice]-1,SPRITE_SIZE(2,2),48,TRUE);
+    else sceneObject(4,-32,-32,SPRITE_SIZE(2,2),48,FALSE);
+    VDP_updateSprites(5,DMA_QUEUE);
+}
+static void beginIntro(void){
+    startLevel();endState=5;screenTick=0;render();
+}
+static void finishIntro(void){
+    endState=0;oldPad[0]=JOY_readJoypad(JOY_1);oldPad[1]=JOY_readJoypad(JOY_2);render();
 }
 /* Start from a live player pauses. A dead player retains Start to respawn.
  * While paused either controller may resume; synchronize edges on toggles. */
 static bool pauseGate(void){
     u16 i,pads[2];bool toggle=FALSE;
     for(i=0;i<2;i++){
-        pads[i]=JOY_readJoypad(i?JOY_2:JOY_1);
+        pads[i]=i<partySize?JOY_readJoypad(i?JOY_2:JOY_1):0;
         if((pads[i]&BUTTON_START)&&!(oldPad[i]&BUTTON_START)&&(gamePaused||player[i].alive))toggle=TRUE;
     }
     if(toggle){
@@ -812,26 +907,38 @@ static bool pauseGate(void){
     return FALSE;
 }
 int main(bool hardReset){
-    u16 i,remaining,pad;
+    u16 i,remaining,pad,pressed;
     (void)hardReset;JOY_init();VDP_setScreenWidth320();
     VDP_setPlaneSize(64,32,TRUE);VDP_setBackgroundColor(0);
-    for(i=0;i<4;i++)PAL_setPalette(i,art_pal[i],CPU);
-    VDP_loadTileData(art_data,BASE,ART_TILES,DMA);
     VDP_setTextPlane(BG_A);VDP_setTextPalette(PAL1);VDP_setTextPriority(1);
-    hz=SYS_isPAL()?50:60;showCard(3);
+    hz=SYS_isPAL()?50:60;showCard(8);
     while(TRUE){
-        if(endState==4){
+        if(endState==5){
+            screenTick++;
+            if(screenTick>=hz*7/2)finishIntro();
+            else render();
+        }else if(endState==4){
             Actor *a=&player[exitPlayer];
             if(screenTick<hz/2){if((screenTick&1)==0)a->y--;a->dir=0;a->moving=1;a->walk=(a->walk+1)&15;screenTick++;render();}
-            else showCard(2);
+            else {campaignStage=2;showCard(2);}
         }else if(endState){
             pad=JOY_readJoypad(JOY_1)|JOY_readJoypad(JOY_2);
-            screenTick++;rng();
-            if(endState==3){
-                if(screenTick>=hz*2||((pad&BUTTON_START)&&!(oldPad[0]&BUTTON_START)))startLevel();
-                else oldPad[0]=pad;
-            }else if((pad&BUTTON_START)&&!(oldPad[0]&BUTTON_START))showCard(3);
-            else oldPad[0]=pad;
+            pressed=pad&~oldPad[0];screenTick++;rng();sceneActors();
+            if(endState==8){
+                if(screenTick>=hz*5/2||(pressed&(BUTTON_START|BUTTON_B)))showCard(6);
+            }else if(endState==6||endState==7){
+                u8 count=endState==6?4:2;
+                if(pressed&BUTTON_UP)menuChoice=(menuChoice+count-1)%count;
+                else if(pressed&BUTTON_DOWN)menuChoice=(menuChoice+1)%count;
+                if(pressed&(BUTTON_START|BUTTON_B)){
+                    if(endState==6&&menuChoice==0)showCard(7);
+                    else if(endState==7){partySize=menuChoice+1;showCard(campaignStage==1?3:2);}
+                }else if(endState==7&&(pressed&BUTTON_C))showCard(6);
+            }else if(endState==3){
+                if(screenTick>=hz*5/2)beginIntro();
+            }else if(endState==1&&(pressed&(BUTTON_START|BUTTON_B)))showCard(3);
+            else if(endState==2&&(pressed&(BUTTON_C|BUTTON_START)))showCard(6);
+            oldPad[0]=pad;
         }else{
             if(pauseGate()){SYS_doVBlankProcess();continue;}
             frames++;

@@ -352,6 +352,9 @@ for char in "PAUSE":
             if 0<=x+dx<16 and 0<=y+dy<16:setpixel(start,2,x+dx,y+dy,1)
     for x,y in pts:setpixel(start,2,x,y,5 if y<8 else 4)
 assert len(data)//32==1254
+# Only the old static stage digits are replaced; the HUD frame is untouched.
+for y in range(5,21):
+    for x in range(5,43):setpixel(316,3,x,y,1)
 words=struct.unpack(">"+"I"*(len(data)//4),data)
 s="#pragma once\nstatic const u16 art_pal[4][16]={\n"+",\n".join("{"+",".join(map(str,p))+"}" for p in palettes)+"\n};\n"
 s+="#define ART_TILES "+str(len(data)//32)+"\nstatic const u32 art_data[]={\n"
