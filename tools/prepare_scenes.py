@@ -69,20 +69,36 @@ def lettering(im,s,y,size,colors=(6,14,13),center=160,outline=2):
         f=(b-lo)*3//max(1,hi-lo+1)
         im.putpixel((a,b),colors[min(2,f)])
 def logo(im):
-    lettering(im,"MASTER",7,29,(6,5,9),outline=2)
-    lettering(im,"BOMBERMAN",33,39,(6,14,13),outline=3)
+    lettering(im,"MASTER",7,25,(6,5,9),outline=2)
+    lettering(im,"BOMBERMAN",31,34,(6,14,13),outline=2)
+# Fixed-width, aligned 8x16 menu cels share their pixels across all strings.
+# These are rasterized assets, not the hardware's unstyled debug font.
+def menuline(im,s,y,enabled=True):
+    x=((40-len(s))//2)*8
+    for ch in s:
+        if ch!=" ":
+            mask=Image.new("L",(8,16));d=ImageDraw.Draw(mask)
+            f=ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",12)
+            b=d.textbbox((0,0),ch,font=f)
+            d.text(((8-(b[2]-b[0]))//2-b[0],(16-(b[3]-b[1]))//2-b[1]),ch,font=f,fill=255)
+            pts={(u,v) for v in range(16) for u in range(8) if mask.getpixel((u,v))>=128}
+            for u,v in pts:
+                for dx,dy in ((-1,0),(1,0),(0,-1),(0,1),(1,1)):
+                    if 0<=u+dx<8 and 0<=v+dy<16:im.putpixel((x+u+dx,y+v+dy),1)
+            for u,v in pts:im.putpixel((x+u,y+v),6 if enabled and v<8 else 14 if enabled else 5)
+        x+=8
 def overlay(which):
     im=Image.new("L",(320,224))
     if which<3:
         logo(im)
-        if which==0:lettering(im,"AVENTURA EM CINCO MUNDOS",105,13,(6,14,13))
+        if which==0:menuline(im,"AVENTURA EM CINCO MUNDOS",104)
         elif which==1:
-            for y,s in zip((102,126,150,174),("NORMAL GAME","BATTLE GAME - EM BREVE","PASSWORD - EM BREVE","OPTIONS - EM BREVE")):
-                lettering(im,s,y,14,(6,14,13) if y==102 else (6,5,4))
+            for y,s in zip((104,128,152,176),("NORMAL GAME","BATTLE GAME - EM BREVE","PASSWORD - EM BREVE","OPTIONS - EM BREVE")):
+                menuline(im,s,y,y==104)
         else:
-            lettering(im,"NORMAL GAME",94,15,(6,14,13))
-            lettering(im,"1 PLAYER GAME",122,16,(6,14,13))
-            lettering(im,"2 PLAYERS GAME",150,16,(6,14,13))
+            menuline(im,"NORMAL GAME",96)
+            menuline(im,"1 PLAYER GAME",120)
+            menuline(im,"2 PLAYERS GAME",152)
     else:
         lettering(im,"MAPA MUNDIAL",7,18,(6,14,13))
         # Actual location of each island node in the original illustration.
@@ -178,7 +194,7 @@ for name,cels,n in (("scene_small_data",small,48),("scene_big_data",big,192)):
         header+="{"+",".join("{"+",".join(f"0x{x:08x}" for x in words(cels[f*2+p]))+"}" for p in range(2))+"},\n"
     header+="};\n"
 header+=carray("scene_cursor_data",words(tiledata(cursor)),"u32")
-header+=carray("menu_y",[102,126,150,174])+carray("player_y",[122,150])
+header+=carray("menu_y",[104,128,152,176])+carray("player_y",[120,152])
 header+=f'#define INTRO_TILES {len(intro)//32}\nstatic const char intro_chars[]="{chars}";\n'
 header+=carray("intro_data",words(intro),"u32")
 assert len(maptiles)+max(counts)+52<=1390,(len(maptiles),counts)
