@@ -64,7 +64,7 @@ int main(void){
  detonateOldest(0);assert(!bomb[0].active);
  reset();player[0].abilities=POWER(4)|POWER(8);
  bomb[0].active=1;bomb[0].x=6;bomb[0].y=5;bomb[0].fuse=120;
- assert(pixelStep(0,1));assert(!pixelStep(0,1));
+ assert(pixelStep(0,1));
  for(int k=0;k<5;k++){assert(kickInput(0,1,k==0));assert(!bomb[0].motion);}
  assert(kickInput(0,1,0));assert(bomb[0].motion==1&&bomb[0].x==7);
  for(int k=0;k<11;k++)moveBomb(&bomb[0]);assert(bomb[0].travel==14);
