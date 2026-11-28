@@ -351,7 +351,21 @@ assert len(data)//32==1254
 poses=[(740+i*6,3) for i in range(16)]+[(144+i*4,2) for i in range(4)]+[(606+i*4,2) for i in range(3)]+[(160+i*6,3) for i in range(3)]
 masks=[]
 for tile,h in poses:
-    rows=[sum(1<<x for x in range(16) if getpixel(tile,h,x,y)) for y in range(h*8)]
+    # Exclude only a detached, flat, dark ground shadow, never a connected outline.
+    opaque={(x,y) for y in range(h*8) for x in range(16) if getpixel(tile,h,x,y)}
+    remaining=set(opaque)
+    while remaining:
+        component={remaining.pop()};todo=list(component)
+        while todo:
+            x,y=todo.pop()
+            for dy in (-1,0,1):
+                for dx in (-1,0,1):
+                    p=(x+dx,y+dy)
+                    if p in remaining:remaining.remove(p);component.add(p);todo.append(p)
+        xs=[x for x,y in component];ys=[y for x,y in component]
+        if min(ys)>=h*8-3 and max(xs)-min(xs)>=5 and max(ys)-min(ys)<=1 and all(getpixel(tile,h,x,y) in (1,2) for x,y in component):
+            opaque-=component
+    rows=[sum(1<<x for x in range(16) if (x,y) in opaque) for y in range(h*8)]
     assert any(rows)
     masks.append(rows+[0]*(24-len(rows)))
 Path("src/collision_masks.h").write_text("#pragma once\nstatic const u16 collision_masks[26][24]={\n"+",\n".join("{"+",".join(hex(v) for v in row)+"}" for row in masks)+"\n};\n")

@@ -49,8 +49,8 @@ static u8 endState,doorOpen,exitPlayer;
 static u16 screenTick;
 static u8 gamePaused;
 static u8 hidden[H][W],items[H][W],forecast[H][W];
-static u8 forecastDirty=1,forecastEnabled;
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
+static u8 forecastDirty=1,forecastEnabled;
 #define POWER(n) (1U<<(n))
 typedef struct {s16 x,y,tx,ty,sx,sy;u8 jump,paused,dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat,speed,shield;u16 credit,inv,death,abilities,track,think;u8 targetX,targetY;} Actor;
 typedef struct {s16 x,y,fromx,fromy;u16 fuse,age,travel,credit;u8 active,passMask,exitMask,owner,range,remote,special,pierce,motion,dir,distance,embedded;} Bomb;
@@ -331,7 +331,7 @@ static void bombsUpdate(void){
     for(y=1;y<H-1;y++)for(x=1;x<W-1;x++)if(flames[y][x]){
         u8 previous=flames[y][x];
         if(!--flames[y][x]){links[y][x]=0;clearCell(x,y);drawItem(x,y);}
-        else if(frames%5==0||(previous>(hz+4)/5&&flames[y][x]<=(hz+4)/5)||(previous>(hz+9)/10&&flames[y][x]<=(hz+9)/10))drawFlame(x,y);
+        else if((flames[y][x]>(hz+4)/5&&frames%5==0)||(previous>(hz+4)/5&&flames[y][x]<=(hz+4)/5)||(previous>(hz+9)/10&&flames[y][x]<=(hz+9)/10))drawFlame(x,y);
     }
     for(i=0;i<MAX_BOMBS;i++)if(bomb[i].active){
         Bomb *q=&bomb[i];
