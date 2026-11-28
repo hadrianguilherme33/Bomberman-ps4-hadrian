@@ -38,3 +38,6 @@ Embedded remote bombs are walkable for both players and remain fixed. P and remo
 
 ## V0.1.4
 Start from a live player toggles complete pause; either player resumes, dead player Start remains respawn. Centered original pixel lettering. Fire lasts 33 NTSC frames / 28 PAL frames with two fade stages, lethal until expiry. Precision uses dark dithering, cached invalidation and single reach calculation per direction. Live actor contact uses precomputed opaque pixel rows from current art, actual animation poses and horizontal flip; movement and bomb reservations unchanged. Emulator performance and balance require real playtest.
+
+## V0.1.5
+Universal ground-space AABB contact: player and slime 12x12, skeleton 14x14, centered on the 16px floor anchor. Shared edge is safe; positive overlap damages, independently of visual head height, animation and jumping. All previous movement and reservations remain unchanged. Both late flame stages retain every original opaque pixel and brighten progressively, no transparency holes; duration remains 33 NTSC / 28 PAL frames. Tests cover all directions, both players, every enemy, overlap thresholds and a trapped skeleton.

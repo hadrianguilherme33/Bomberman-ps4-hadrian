@@ -73,13 +73,33 @@ int main(void){
  assert(trackEnemy(2,false)&&enemy[2].dir==1);
  reset();actorAt(&enemy[2],5,5);bomb[0].active=1;bomb[0].x=7;bomb[0].y=5;bomb[0].range=2;bomb[0].fuse=30;
  buildEnemyDanger();assert(enemyDanger[5][5]);assert(escapeDanger(2)&&enemy[2].dir!=1&&enemy[2].dir!=3);
+ /* Every enemy, both players, all four sides and diagonal: adjacent cells safe,
+  * shared hitbox edge safe, one pixel of overlap lethal. */
+ for(int i=0;i<MONSTERS;i++)for(int p=0;p<2;p++)for(int k=0;k<4;k++){
+    reset();actorAt(&enemy[i],5,5);actorAt(&player[p],5,5);
+    Actor *a=&enemy[i],*b=&player[p];int limit=i<2?12:13;
+    assert(enemyContact(i,b));
+    b->x=80+dx[k]*16;b->y=80+dy[k]*16;assert(!enemyContact(i,b));
+    b->x=80+dx[k]*limit;b->y=80+dy[k]*limit;assert(!enemyContact(i,b));
+    b->x=80+dx[k]*(limit-1);b->y=80+dy[k]*(limit-1);assert(enemyContact(i,b));
+    a->dir=k;a->jump=1;a->moving=1;a->paused=1;b->moving=1;b->walk=15;
+    assert(enemyContact(i,b)); /* pose does not change ground collision */
+    b->x=80+limit;b->y=80+limit-1;assert(!enemyContact(i,b));
+    b->x=80+limit-1;b->y=80+limit-1;assert(enemyContact(i,b));
+ }
+ /* Real monster update: a skeleton surrounded by a player's bomb and walls
+  * cannot kill either adjacent player just by drawing its head above its tile. */
+ reset();actorAt(&enemy[2],5,5);actorAt(&player[0],5,4);actorAt(&player[1],6,5);
+ map[5][4]=STONE;map[6][5]=STONE;
+ bomb[0].active=1;bomb[0].x=5;bomb[0].y=4;bomb[0].remote=1;
+ bomb[1].active=1;bomb[1].x=6;bomb[1].y=5;bomb[1].remote=1;
+ for(int t=0;t<120;t++){monsters();assert(player[0].alive&&player[1].alive);assert(enemy[2].x==80&&enemy[2].y==80);}
+ /* Real monster update: one pixel inside contact threshold kills. */
  reset();actorAt(&enemy[2],5,5);actorAt(&player[0],5,5);
- assert(pixelContact(2,&player[0]));player[0].x=96;assert(!pixelContact(2,&player[0]));
- player[0].x=80;player[0].y=112;assert(!pixelContact(2,&player[0]));
- for(int row=0;row<24;row++)for(int x=0;x<16;x++)assert(!!(maskRow(160,row,true)&(1<<x))==!!(maskRow(160,row,false)&(1<<(15-x))));
- puts("PASS: pixel contact, mirror, reservations, original movement, bounded radar, obstacle routing, nearest player, memory and danger");return 0;
+ player[0].y=68;enemy[2].wait=5;monsters();assert(!player[0].alive);
+ puts("PASS: ground hitboxes, adjacent safe tiles, edge contact, one-pixel overlap, trapped enemies, reservations, original movement, bounded radar, obstacle routing, nearest player, memory and danger");return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as d:
- p=pathlib.Path(d)/"test.c";p.write_text(prefix+pathlib.Path("src/collision_masks.h").read_text()+defs+helpers+basic+overlap+stub+logic+tests)
+ p=pathlib.Path(d)/"test.c";p.write_text(prefix+defs+helpers+basic+overlap+stub+logic+tests)
  exe=pathlib.Path(d)/"test";subprocess.run(["cc","-std=c99","-O2",str(p),"-o",str(exe)],check=True);subprocess.run([str(exe)],check=True)

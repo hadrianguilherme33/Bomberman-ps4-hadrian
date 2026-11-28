@@ -1,8 +1,7 @@
 #include <genesis.h>
 #include "art.h"
-#include "collision_masks.h"
 
-/* V0.1.4 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.1.5 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -623,31 +622,19 @@ static u16 enemyPose(u16 i,const Actor *a,s16 *lift){
     }
     return 160+(a->moving&&!a->paused?((16-absv(a->tx-a->x)-absv(a->ty-a->y))/5%3)*6:0);
 }
-/* Bit 0 is leftmost pixel. Masks are precomputed from final native art. */
-static u16 maskRow(u16 tile,u8 y,bool flip){
-    u16 i,row=0;
-    if(tile>=NEW_PLAYER&&tile<NEW_PLAYER+96)i=(tile-NEW_PLAYER)/6;
-    else if(tile>=144&&tile<160)i=16+(tile-144)/4;
-    else if(tile>=SLIME_EXTRA&&tile<SLIME_EXTRA+12)i=20+(tile-SLIME_EXTRA)/4;
-    else i=23+(tile-160)/6;
-    row=collision_masks[i][y];
-    if(flip){row=((row&0x5555)<<1)|((row>>1)&0x5555);row=((row&0x3333)<<2)|((row>>2)&0x3333);row=((row&0x0f0f)<<4)|((row>>4)&0x0f0f);row=(row<<8)|(row>>8);}
-    return row;
+/* Ground-space contact, independent of sprite height, flip, or jump art.
+ * All boxes are centered on the actor's 16px ground anchor. A mere shared
+ * edge is safe: only a positive-area intersection damages the player.
+ * Extend this size table when a new enemy type is introduced. */
+typedef struct {u8 width,height;} Hitbox;
+static const Hitbox playerHitbox={12,12};
+static const Hitbox monsterHitbox[]={{12,12},{14,14}};
+static bool groundContact(const Actor *a,const Hitbox *ha,const Actor *b,const Hitbox *hb){
+    return absv(a->x-b->x)*2<ha->width+hb->width &&
+           absv(a->y-b->y)*2<ha->height+hb->height;
 }
-static bool pixelContact(u16 i,const Actor *p){
-    Actor *e=&enemy[i];s16 lift,ey,py=p->y-8,delta=e->x-p->x,y,lo,hi;u16 et,pt,a,b;
-    u8 eh=i<2?16:24;
-    if(absv(delta)>=16||absv(e->y-p->y)>=40)return FALSE;
-    et=enemyPose(i,e,&lift);ey=e->y-(i<2?lift:8);
-    lo=ey>py?ey:py;hi=ey+eh<py+24?ey+eh:py+24;
-    if(lo>=hi)return FALSE;
-    pt=playerPose(p);
-    for(y=lo;y<hi;y++){
-        a=maskRow(pt,y-py,FALSE);b=maskRow(et,y-ey,e->dir==3);
-        if(delta>=0){if(a&(u16)(b<<delta))return TRUE;}
-        else if(a&(b>>(-delta)))return TRUE;
-    }
-    return FALSE;
+static bool enemyContact(u16 i,const Actor *p){
+    return groundContact(&enemy[i],&monsterHitbox[i<2?0:1],p,&playerHitbox);
 }
 static void monsters(void){
     u16 i,j;bool dangerReady=FALSE;
@@ -686,7 +673,7 @@ static void monsters(void){
         }
 contact:
         if(flames[cy(a)][cx(a)]){a->alive=0;a->moving=0;a->jump=0;a->death=deathDuration();continue;}
-        for(j=0;j<2;j++)if(player[j].alive&&pixelContact(i,&player[j]))killPlayer(j);
+        for(j=0;j<2;j++)if(player[j].alive&&enemyContact(i,&player[j]))killPlayer(j);
     }
 }
 static void sprite(u16 i,s16 x,s16 y,u16 tile,u16 p,u8 h,bool flip,bool show){
