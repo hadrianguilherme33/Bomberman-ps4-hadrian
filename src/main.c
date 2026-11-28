@@ -1,7 +1,7 @@
 #include <genesis.h>
 #include "art.h"
 
-/* V0.0.6 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.0.7 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -27,7 +27,7 @@
 #define SLIME_SPEED 20
 #define SLIME_EXTRA 606
 #define CLOCK_GLYPH 622
-#define SKELETON_SPEED 224 /* tenths of a pixel per second */
+#define SKELETON_SPEED 180 /* tenths of a pixel per second */
 static u8 map[H][W], flames[H][W], links[H][W];
 static u16 frames, seconds, hz, secondTick, seed=0x5a17;
 static u8 endState,doorOpen,exitPlayer;
@@ -268,6 +268,15 @@ static bool chooseEnemy(u16 i){
     s16 x=a->x>>4,y=a->y>>4,nx,ny;
     u16 weights[4],total=0,roll,w,k;
     u8 d;
+    if(i>=2){
+        u8 forward=a->dir,reverse=(forward+2)&3,side=(forward+1)&3,other=(forward+3)&3;
+        if(!blocked(x+dx[forward],y+dy[forward]))return step(a,forward,-1);
+        if(rng()&0x100){u8 tmp=side;side=other;other=tmp;}
+        if(!blocked(x+dx[side],y+dy[side]))return step(a,side,-1);
+        if(!blocked(x+dx[other],y+dy[other]))return step(a,other,-1);
+        if(!blocked(x+dx[reverse],y+dy[reverse]))return step(a,reverse,-1);
+        return FALSE;
+    }
     for(d=0;d<4;d++){
         nx=x+dx[d];ny=y+dy[d];weights[d]=0;
         if(blocked(nx,ny))continue;
@@ -301,7 +310,7 @@ static void monsters(void){
             if(a->wait)a->wait--;
             else{
                 if(!a->runLeft)a->runLeft=i<2?3:2+((rng()>>5)%3);
-                if(!chooseEnemy(i))a->wait=hz/2;
+                if(!chooseEnemy(i))a->wait=i<2?hz/2:1;
             }
         }
         if(a->moving){
@@ -315,10 +324,10 @@ static void monsters(void){
             }
             move(a,i<2?SLIME_SPEED*10:SKELETON_SPEED);
             if(!a->moving){
-                if(a->retreat){a->retreat=0;a->runLeft=0;a->wait=hz/2;}
+                if(a->retreat){a->retreat=0;a->runLeft=0;a->wait=i<2?hz/2:0;}
                 else{
                     if(a->runLeft)a->runLeft--;
-                    if(!a->runLeft)a->wait=i<2?hz+hz/2:hz;
+                    if(!a->runLeft)a->wait=i<2?hz+hz/2:0;
                     else a->wait=i<2?hz/10:0;
                 }
             }
@@ -353,8 +362,8 @@ static void render(void){
                 /* Height follows a parabola over the actual 16px travelled.
                  * Compress at takeoff/landing; retain the airborne sprite at the apex. */
                 s16 pos=16-absv(a->tx-a->x)-absv(a->ty-a->y);
-                lift=(pos*(16-pos)*6+32)/64;
-                t=pos<=1||pos>=15?148:pos<=3||pos>=13?SLIME_EXTRA:pos<=5||pos>=11?156:pos<=7||pos>=9?SLIME_EXTRA+4:152;
+                lift=(pos*(16-pos)*5+32)/64;
+                t=pos<=2||pos>=14?148:pos<=4||pos>=12?SLIME_EXTRA:pos<=5||pos>=11?156:pos<=6||pos>=10?SLIME_EXTRA+4:152;
             }else{
                 t=a->wait>0&&a->wait<=hz/12?148:a->wait>0&&a->wait<=hz/6?SLIME_EXTRA+8:144;
             }
@@ -379,12 +388,7 @@ static void startLevel(void){
         flames[y][x]=0;links[y][x]=0;hidden[y][x]=0;items[y][x]=0;
     }
     for(i=0;i<sizeof(crates)/sizeof(crates[0]);i++)if(map[crates[i][1]][crates[i][0]]==FLOOR)map[crates[i][1]][crates[i][0]]=CRATE;
-    /* Four distinct real crates. Seed varies with time spent on the intro. */
-    for(i=0;i<4;i++){
-        do{u16 k=(rng()>>3)%(sizeof(crates)/sizeof(crates[0]));x=crates[k][0];y=crates[k][1];}
-        while(map[y][x]!=CRATE||hidden[y][x]);
-        hidden[y][x]=i<2?1:2;
-    }
+    hidden[1][3]=1;hidden[1][15]=1;hidden[3][3]=2;hidden[3][15]=2;
     for(y=0;y<H;y++)for(x=0;x<W;x++)drawCell(x,y);
     /* Architectural art above the arena, same source sheet. */
     for(x=1;x<39;x+=2)image(BG_B,16,2,2,0,x,3);
@@ -396,7 +400,7 @@ static void startLevel(void){
     image(BG_B,286,10,3,0,22,0);image(BG_B,316,6,3,0,34,0);
     for(i=0;i<2;i++){actorAt(&player[i],i?17:1,1);player[i].lives=2;player[i].capacity=1;player[i].range=1;}
     for(i=0;i<MAX_BOMBS;i++){bomb[i].active=0;bomb[i].passMask=0;bomb[i].x=0;bomb[i].y=0;}
-    for(i=0;i<5;i++){for(y=0;y<H;y++)for(x=0;x<W;x++)visits[i][y][x]=0;actorAt(&enemy[i],enemyStart[i][0],enemyStart[i][1]);enemy[i].wait=(u8)(20+i*4);enemy[i].dir=(u8)(rng()>>14);}
+    for(i=0;i<5;i++){for(y=0;y<H;y++)for(x=0;x<W;x++)visits[i][y][x]=0;actorAt(&enemy[i],enemyStart[i][0],enemyStart[i][1]);enemy[i].wait=i<2?(u8)(20+i*4):0;enemy[i].dir=(u8)(rng()>>14);}
     oldPad[0]=JOY_readJoypad(JOY_1);oldPad[1]=JOY_readJoypad(JOY_2);
     drawHUD();
 }

@@ -153,16 +153,17 @@ def put(start,h,x,y,c):
 slime=pixels(144,2)
 for frame in range(4):
     start=new_sprite(2)
-    height=[10,7,4,2][frame]
-    for y in range(height):
-        for x in range(16):
-            sx= min(15,max(0,8+(x-8)*[16,15,14,13][frame]//16))
-            c=slime[y*16//height][sx]
-            if frame>=2 and (x+y)% (4 if frame==2 else 2)==0: continue
-            put(start,2,x,15-height+1+y,c)
-    if frame>=1:
-        for x,y in [(2,11+frame),(13,11+frame),(5,14),(10,15)]:
-            put(start,2,x,y,8)
+    if frame==0:
+        slime_pose(start,15,10)
+    elif frame==1:
+        slime_pose(start,16,6)
+    elif frame==2:
+        slime_pose(start,16,3)
+        for x,y in ((1,10),(14,9),(4,7),(11,8)):
+            put(start,2,x,y,9);put(start,2,x,y+1,7)
+    else:
+        for x,y in ((1,14),(4,15),(7,14),(8,15),(12,15),(14,13)):
+            put(start,2,x,y,7);put(start,2,x,y-1,8)
 assert len(data)//32==534
 # Skeleton: preserve the skull and limbs, dropping each section into a
 # small pile with different offsets as the animation advances.
@@ -206,26 +207,25 @@ for glyph in digits:
             if ch=="1":setpixel(start,2,x+1,y+4,15)
 assert len(data)//32==644
 # Additional art only; all 644 previous tiles remain unchanged.
-# Rear view: same helmet, pompom, boots and palette as the front.
-for player in range(2):
+# Rear cels derived from original front silhouettes and walking frames.
+for origin in (60,102):
     for frame in range(3):
         start=new_sprite(3)
-        # outline and helmet with no face visible
-        for y in range(4,16):
-            for x in range(2,14):
-                if (y in (4,15) and x in (2,3,12,13)):continue
-                c=2 if x in (2,13) or y in (4,15) else 4 if x in (3,12) or y>=13 else 5
+        src=pixels(origin+(6 if frame else 0),3)
+        if frame==2:src=[row[::-1] for row in src]
+        for y,row in enumerate(src):
+            for x,c in enumerate(row):
+                if not c:continue
+                # Replace only facial colors with rounded helmet shading.
+                if c in (7,8,9,15) and 4<=y<=17:
+                    c=3 if x<=3 or x>=12 else 4 if y>=13 or x>=10 else 5
                 put(start,3,x,y,c)
-        for x,y,c in [(7,0,11),(8,0,11),(6,1,10),(7,1,12),(8,1,12),(9,1,10),(7,2,11),(8,2,11),(7,3,3),(8,3,3)]:
-            put(start,3,x,y,c)
-        for y in range(16,21):
-            for x in range(4,12):put(start,3,x,y,10 if x in (4,11) else 11)
-        for x in (2,3,12,13):
-            for y in (17,18,19):put(start,3,x,y,4 if y==17 else 5)
-        for side in (0,1):
-            top=21-(1 if frame==side+1 else 0)
-            for y in range(top,24-(1 if frame==side+1 else 0)):
-                for x in range(3+side*6,7+side*6):put(start,3,x,y,10 if y==top else 11)
+        # Preserve silhouette; fill enclosed face holes with helmet color.
+        for y in range(6,15):
+            xs=[x for x in range(16) if src[y][x]]
+            if len(xs)>1:
+                for x in range(min(xs)+1,max(xs)):
+                    if not getpixel(start,3,x,y):put(start,3,x,y,4 if x>=10 or y>=13 else 5)
 assert len(data)//32==680
 # Open the existing arch without altering the surrounding stonework.
 start=len(data)//32
@@ -235,22 +235,12 @@ for y in range(7,32):
         if y<10 and (x<11 or x>20):continue
         setpixel(start,4,x,y,1 if x in (9,22) else 0)
 assert len(data)//32==696
-# Two original-style power icons with a dark outlined square.
-for item in (1,2):
+# High contrast collectible badges using native palette.
+for rows in (
+["................",".ssssssssssssss.","swwwwwwwwwwwwwws","swwwwwwwwwoYwwws","swwwwwwwwosYwwws","swwwwwooooowwwws","swwwooggggooowws","swwoggwwggggows","swwogwwgggggows","swwoggggggggows","swwoggggggggows","swwwoggggggows","swwwwoooooowwws","swwwwwwwwwwwwwws",".ssssssssssssss.","................"],
+["................",".ssssssssssssss.","swwwwwwwRwwwwwws","swwwwwwRYRwwwwws","swwwwwwRYYRwwwws","swwwwRwwYYRwwwws","swwwRYRwYYYRwwws","swwwRYYRYYYYRwws","swwRYYYYYhYYRwws","swwRYYYhhhYYRwws","swwRYYhhhhhYRwws","swwwRYhhhhhRwwws","swwwwRRRRRRwwwws","swwwwwwwwwwwwwws",".ssssssssssssss.","................"]):
     start=new_sprite(2)
-    for y in range(1,15):
-        for x in range(1,15):
-            setpixel(start,2,x,y,4 if x in (1,14) or y in (1,14) else 1)
-    if item==1:
-        for y in range(4,13):
-            for x in range(3,12):
-                if (x-7)**2+(y-8)**2<=18:setpixel(start,2,x,y,3 if x<7 and y<8 else 2)
-        for x,y,c in ((8,4,4),(9,3,14),(10,3,15),(11,2,13),(11,3,14),(12,3,14)):setpixel(start,2,x,y,c)
-    else:
-        for y in range(3,13):
-            for x in range(3,13):
-                w=min(4,(y-2)//2+1)
-                if abs(x-8)<=w:setpixel(start,2,x,y,12 if abs(x-8)==w else 14 if abs(x-8)>1 else 15)
+    paint(start,2,[row[:16].ljust(16,'.') for row in rows],{".":0,"s":3,"w":5,"o":1,"g":2,"Y":14,"R":12,"h":15})
 assert len(data)//32==704
 # Original large Game Over lettering, drawn in native pixels.
 font={"G":["01110","11001","11000","11011","11001","11001","01110"],"A":["01110","11011","11011","11111","11011","11011","11011"],"M":["11011","11111","11111","11011","11011","11011","11011"],"E":["11111","11000","11000","11110","11000","11000","11111"],"O":["01110","11011","11011","11011","11011","11011","01110"],"V":["11011","11011","11011","11011","11011","01010","00100"],"R":["11110","11011","11011","11110","11100","11010","11011"]," ":["00000"]*7}
