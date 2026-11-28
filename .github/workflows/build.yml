@@ -24,6 +24,6 @@ jobs:
       - name: Upload compiled ROM
         uses: actions/upload-artifact@v4
         with:
-          name: arena-rom-v0.1.1
+          name: arena-rom-v0.1.2
           path: out/rom.bin
           if-no-files-found: error

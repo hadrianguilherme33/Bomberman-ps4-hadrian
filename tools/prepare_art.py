@@ -302,6 +302,29 @@ assert len({powers[i*128:(i+1)*128] for i in range(15)})==15
 # Distinguish the two compressed poses by a second spark highlight.
 setpixel(1072,2,13,2,5)
 assert len({bytes(data[i*32:(i+4)*32]) for i in range(1064,1084,4)})==5
+# V0.1.2 native effect tiles; keep all approved 0.1.1 cels intact.
+# P overlay uses bright red PAL3, placed over approved blue bomb.
+start=new_sprite(2)
+paint(start,2,["................","................","................","................","................","................",".....RRRRR......",".....R...R......",".....R...R......",".....RRRRR......",".....R..........",".....R..........",".....R..........","................","................","................"],{".":0,"R":12})
+assert len(data)//32==1088
+# Low profile fixed remote bomb, dark metal in the floor and red status LED.
+for frame in range(2):
+    start=new_sprite(2)
+    paint(start,2,["................","................","..........r.....","..........m.....","..........m.....",".....mmmmmm.....","...mgggggggm....","..mggghhggggm...","..mggrrrrgggm...","..mggrrrrgggm...","..mgggggggggm...","...mgggggggm....","....mmmmmmm.....","...dddddddddd...",".....dddddd.....","................"],{".":0,"m":1,"g":3,"h":5,"r":12 if frame else 11,"d":1})
+assert len(data)//32==1096
+# Minimal 1-in-8 pixel hazard overlay, dark red-brown, not a solid tile.
+start=new_sprite(2)
+for y in range(16):
+    for x in range(16):
+        if (x+3*y)%8==0:setpixel(start,2,x,y,11)
+assert len(data)//32==1100
+# Thin shield ring behind the actor, native palette 1.
+start=new_sprite(3)
+for y in range(24):
+    for x in range(16):
+        n=(2*x-15)**2*22**2+(2*y-23)**2*14**2
+        if 14**2*22**2-2300<=n<=14**2*22**2+2300:setpixel(start,3,x,y,12 if y<12 else 10)
+assert len(data)//32==1106
 words=struct.unpack(">"+"I"*(len(data)//4),data)
 s="#pragma once\nstatic const u16 art_pal[4][16]={\n"+",\n".join("{"+",".join(map(str,p))+"}" for p in palettes)+"\n};\n"
 s+="#define ART_TILES "+str(len(data)//32)+"\nstatic const u32 art_data[]={\n"

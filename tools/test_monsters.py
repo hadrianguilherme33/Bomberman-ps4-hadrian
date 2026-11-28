@@ -14,7 +14,7 @@ typedef int16_t s16;typedef uint16_t u16;typedef uint8_t u8;typedef int8_t s8;
 #define W 19
 #define H 11
 #define MONSTERS 5
-#define MAX_BOMBS 4
+#define MAX_BOMBS 16
 #define FLOOR 0
 #define STONE 1
 #define CRATE 2

@@ -11,34 +11,78 @@ assert len(powers)==len(set(powers))==15
 assert all(p in crates for p in powers)
 assert all(not (x%2==0 and y%2==0) for x,y in powers)
 assert "hidden[powerCrates[i][1]][powerCrates[i][0]]=i+1" in s
-f=s[s.index("static void collectItem"):s.index("static void controls")]
-prefix="""
+def part(a,b):return s[s.index(a):s.index(b,s.index(a))]
+prefix=r'''
 #include <stdint.h>
+#include <stdbool.h>
 #include <assert.h>
-typedef uint8_t u8;typedef uint16_t u16;typedef int16_t s16;
-typedef struct {u8 capacity,range; s16 x,y;} Actor;
-static Actor player[2];
-static u8 items[11][19],flames[11][19];
+#include <string.h>
+#include <stdio.h>
+typedef uint8_t u8;typedef uint16_t u16;typedef int16_t s16;typedef int8_t s8;
+#define TRUE true
+#define FALSE false
+#define W 19
+#define H 11
+#define MAX_BOMBS 16
+#define MONSTERS 5
+#define FLOOR 0
+#define STONE 1
+#define CRATE 2
+#define FUSE_SECONDS 2
+#define SHADE_ART 1096
+#define BG_A 0
+static u8 map[H][W],flames[H][W],links[H][W],items[H][W],hidden[H][W],forecast[H][W];
+static u16 hz=60,frames,seconds=180;
 static int clears,draws;
-static s16 cx(Actor *a){return a->x;} static s16 cy(Actor *a){return a->y;}
-static void clearCell(s16 x,s16 y){clears++;}
+static void clearCell(s16 x,s16 y){clears++;forecast[y][x]=0;}
 static void drawCell(s16 x,s16 y){draws++;}
-"""
-tests="""
-int main(void){
+static void drawHUD(void){}
+static void drawFlame(s16 x,s16 y){}
+static void drawItem(s16 x,s16 y){}
+static void image(int a,int b,int c,int d,int e,int f,int g){}
+'''
+f=part("static const s8 dx","static u8 visits")+part("static s16 absv","static void image")+part("static bool blocked","static bool step")+part("static bool overlaps","static u16 playerDeathDuration")+part("static u16 playerDeathDuration","static void drawItem")+part("static void blast","static void controls")
+tests=r'''
+static void reset(void){
+ memset(map,0,sizeof map);memset(bomb,0,sizeof bomb);memset(player,0,sizeof player);memset(enemy,0,sizeof enemy);
+ memset(items,0,sizeof items);memset(hidden,0,sizeof hidden);memset(flames,0,sizeof flames);memset(links,0,sizeof links);memset(forecast,0,sizeof forecast);
  player[0].capacity=player[0].range=player[1].capacity=player[1].range=1;
- player[0].x=3;player[0].y=1;
- for(int item=1;item<=15;item++){
-  items[1][3]=item; collectItem(0);assert(items[1][3]==0);
-  assert(player[0].capacity==2);assert(player[0].range==(item>=2?2:1));
-  assert(player[1].capacity==1&&player[1].range==1);
- }
- assert(clears==15&&draws==15);
- items[1][3]=1;flames[1][3]=1;collectItem(0);assert(items[1][3]==1);
- return 0;
+ player[0].alive=1;player[0].x=80;player[0].y=80;player[0].lives=2;seconds=180;bombSerial=0;
 }
-"""
+int main(void){
+ reset();
+ for(int item=1;item<=15;item++){items[5][5]=item;collectItem(0);assert(!items[5][5]);}
+ assert(player[0].capacity==2&&player[0].range==2&&player[0].speed==1&&player[0].shield&&player[0].lives==3&&player[0].inv==480&&seconds==210);
+ assert(player[1].capacity==1&&player[1].range==1&&!player[1].abilities);
+ for(int n=4;n<=10;n++)assert(HAS(&player[0],n));assert(HAS(&player[0],15));
+ reset();player[0].capacity=8;player[0].abilities=POWER(6);
+ assert(putBomb(0));player[0].x=128;assert(putBomb(0));
+ detonateOldest(0);assert(!bomb[0].active&&bomb[1].active);
+ player[0].x=176;assert(putBomb(0));assert(bomb[0].remote);
+ detonateOldest(0);assert(!bomb[1].active&&bomb[0].active);
+ for(int i=0;i<180;i++)bombsUpdate();assert(bomb[0].active);
+ detonateOldest(0);assert(!bomb[0].active);
+ reset();player[0].abilities=POWER(4)|POWER(8);
+ bomb[0].active=1;bomb[0].x=6;bomb[0].y=5;bomb[0].fuse=120;
+ assert(pixelStep(0,1));assert(pixelStep(0,1));assert(bomb[0].motion==1&&bomb[0].x==7);
+ reset();player[0].abilities=POWER(4)|POWER(8);bomb[0].active=1;bomb[0].x=6;bomb[0].y=5;map[5][7]=STONE;
+ for(int k=0;k<16;k++)assert(pixelStep(0,1));assert(bomb[0].x==6&&!bomb[0].motion);
+ reset();player[0].abilities=POWER(5);player[0].dir=1;bomb[0].active=1;bomb[0].x=6;bomb[0].y=5;bomb[0].fuse=120;map[5][7]=STONE;
+ punchBomb(0);assert(bomb[0].motion==2&&bomb[0].x==9&&bomb[0].distance==3);
+ for(int k=0;k<30;k++)bombsUpdate();assert(!bomb[0].motion&&bomb[0].x==9&&bomb[0].fuse==90);
+ reset();map[5][6]=CRATE;hidden[5][6]=3;map[5][8]=CRATE;
+ assert(blastReach(5,5,1,8,0)==1);assert(blastReach(5,5,1,1,1)==2);
+ assert(putBomb(0));bomb[0].pierce=1;explode(0);assert(items[5][6]==3&&flames[5][7]&&map[5][8]==CRATE);
+ for(int i=0;i<30;i++)bombsUpdate();assert(items[5][6]==3&&!flames[5][6]);blast(6,5,0);assert(!items[5][6]);
+ reset();player[0].abilities=POWER(9)|POWER(15);player[0].capacity=2;assert(putBomb(0));assert(bomb[0].special&&bomb[0].range==W);
+ player[0].x=128;assert(putBomb(0));assert(!bomb[1].special);updateForecast();assert(forecast[5][10]);
+ reset();player[0].shield=1;killPlayer(0);assert(player[0].alive&&!player[0].shield&&player[0].inv==120);
+ player[0].inv=0;player[0].abilities=POWER(7);player[0].speed=3;killPlayer(0);assert(!player[0].alive&&!player[0].abilities&&!player[0].speed);
+ reset();player[0].abilities=POWER(7);map[5][6]=CRATE;for(int k=0;k<16;k++)assert(pixelStep(0,1));assert(!putBomb(0));
+ puts("PASS: 15 real powers, FIFO, kick priority, punch, piercing, burn, prediction, shield, death and crate pass");return 0;
+}
+'''
 with tempfile.TemporaryDirectory() as d:
  p=pathlib.Path(d)/"test.c";p.write_text(prefix+f+tests)
  exe=pathlib.Path(d)/"test";subprocess.run(["cc","-std=c99",str(p),"-o",str(exe)],check=True);subprocess.run([str(exe)],check=True)
-print("PASS: 15 distinct existing crates, only items 1 and 2 modify collecting player, flame protection and floor restoration")
+print("PASS: 15 distinct existing crates and real power logic")

@@ -1,7 +1,7 @@
 #include <genesis.h>
 #include "art.h"
 
-/* V0.1.1 - Castelo Esquecido. Original extracted art, two local players. */
+/* V0.1.2 - Castelo Esquecido. Original extracted art, two local players. */
 #define W 19
 #define H 11
 #define X0 8
@@ -9,8 +9,12 @@
 #define BASE TILE_USER_INDEX
 #define PLAYERS 2
 #define MONSTERS 5
-#define MAX_BOMBS 4
-#define NSPR (9+MAX_BOMBS)
+#define MAX_BOMBS 16
+#define NSPR (13+MAX_BOMBS)
+#define P_ART 1084
+#define REMOTE_ART 1088
+#define SHADE_ART 1096
+#define SHIELD_ART 1100
 #define NEW_PLAYER 740
 #define PLACE_VERT 908
 #define BACK_ART 644
@@ -38,10 +42,13 @@ static u8 map[H][W], flames[H][W], links[H][W];
 static u16 frames, seconds, hz, secondTick, seed=0x5a17;
 static u8 endState,doorOpen,exitPlayer;
 static u16 screenTick;
-static u8 hidden[H][W],items[H][W];
+static u8 hidden[H][W],items[H][W],forecast[H][W];
 static const s8 dx[4]={0,1,0,-1},dy[4]={-1,0,1,0};
-typedef struct {s16 x,y,tx,ty,sx,sy;u8 jump,paused,dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat;u16 credit,inv,death;} Actor;
-typedef struct {s16 x,y;u16 fuse;u8 active,passMask,exitMask,owner,range;} Bomb;
+#define POWER(n) (1U<<(n))
+typedef struct {s16 x,y,tx,ty,sx,sy;u8 jump,paused,dir,moving,alive,lives,wait,walk,capacity,range,runLeft,retreat,speed,shield;u16 credit,inv,death,abilities;} Actor;
+typedef struct {s16 x,y,fromx,fromy;u16 fuse,age,travel,credit;u8 active,passMask,exitMask,owner,range,remote,special,pierce,motion,dir,distance;} Bomb;
+static u16 bombSerial;
+#define HAS(a,n) ((a)->abilities&POWER(n))
 static Actor player[2], enemy[5];
 static Bomb bomb[MAX_BOMBS];
 static u8 visits[MONSTERS][H][W];
@@ -59,7 +66,7 @@ static void image(VDPPlane plane,u16 tile,u16 tw,u16 th,u16 p,u16 x,u16 y){
         VDP_setTileMapXY(plane,TILE_ATTR_FULL(p,0,0,0,BASE+tile+a*th+b),x+a,y+b);
 }
 static void clearCell(s16 x,s16 y){
-    u16 a,b;for(a=0;a<2;a++)for(b=0;b<2;b++)VDP_setTileMapXY(BG_A,0,1+x*2+a,5+y*2+b);
+    u16 a,b;forecast[y][x]=0;for(a=0;a<2;a++)for(b=0;b<2;b++)VDP_setTileMapXY(BG_A,0,1+x*2+a,5+y*2+b);
 }
 static void drawCell(s16 x,s16 y){
     u16 t=(x+y)&1?4:0;
@@ -78,7 +85,7 @@ static void drawHUD(void){
     {u16 k;for(k=0;k<5;k++)image(BG_A,CLOCK_GLYPH+2*(clock[k]==':'?10:clock[k]-'0'),1,2,3,24+k,1);}
 }
 static void actorAt(Actor *a,s16 x,s16 y){
-    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;a->jump=0;a->paused=0;a->sx=a->x;a->sy=a->y;
+    a->x=a->tx=x*16;a->y=a->ty=y*16;a->dir=2;a->moving=0;a->alive=1;a->wait=0;a->inv=0;a->death=0;a->credit=0;a->walk=0;a->runLeft=0;a->retreat=0;a->jump=0;a->paused=0;a->sx=a->x;a->sy=a->y;a->speed=0;a->shield=0;a->abilities=0;
 }
 static bool blocked(s16 x,s16 y){
     u16 i;if(!inside(x,y)||map[y][x]!=FLOOR)return TRUE;
@@ -113,20 +120,21 @@ static bool overlaps(s16 x,s16 y,s16 bx,s16 by){
 static bool centerInBomb(s16 x,s16 y,const Bomb *b){
     return ((x+8)>>4)==b->x&&((y+8)>>4)==b->y;
 }
-static bool terrainWalk(s16 x,s16 y){
+static bool terrainWalk(u16 i,s16 x,s16 y){
     s16 tx,ty;
     for(ty=(y+1)>>4;ty<=((y+15)>>4);ty++)
         for(tx=(x+1)>>4;tx<=((x+14)>>4);tx++)
-            if(!inside(tx,ty)||map[ty][tx]!=FLOOR)return FALSE;
+            if(!inside(tx,ty)||(map[ty][tx]!=FLOOR&&!(map[ty][tx]==CRATE&&HAS(&player[i],7))))return FALSE;
     return TRUE;
 }
 static bool canWalk(u16 i,s16 x,s16 y){
     Actor *a=&player[i],*b=&player[1-i];
     u16 k;u8 bit=1<<i;
-    if(!terrainWalk(x,y))return FALSE;
+    if(!terrainWalk(i,x,y))return FALSE;
     for(k=0;k<MAX_BOMBS;k++)if(bomb[k].active){
         Bomb *q=&bomb[k];
         if(!overlaps(x,y,q->x*16,q->y*16))continue;
+        if(HAS(a,8))continue;
         if(!(q->passMask&bit))return FALSE;
         if((q->exitMask&bit)&&centerInBomb(x,y,q))return FALSE;
     }
@@ -144,12 +152,56 @@ static void updateBombPass(u16 i){
         }
     }
 }
+/* Destination reservations for moving bombs; no actor may be crushed by a kick. */
+static bool bombDestination(s16 x,s16 y){
+    u16 j;
+    if(blocked(x,y))return FALSE;
+    for(j=0;j<2;j++)if(player[j].alive&&overlaps(player[j].x,player[j].y,x*16,y*16))return FALSE;
+    for(j=0;j<MONSTERS;j++)if(enemy[j].alive&&overlaps(enemy[j].x,enemy[j].y,x*16,y*16))return FALSE;
+    return TRUE;
+}
+static void moveBombTo(Bomb *q,s16 x,s16 y,u8 d,u8 motion,u8 distance){
+    q->fromx=q->x;q->fromy=q->y;q->x=x;q->y=y;q->dir=d;q->motion=motion;q->distance=distance;
+    q->travel=0;q->credit=0;q->passMask=0;q->exitMask=0;
+}
+static bool kickBomb(Bomb *q,u8 d){
+    s16 x=q->x+dx[d],y=q->y+dy[d];
+    if(q->remote||q->motion||!bombDestination(x,y))return FALSE;
+    moveBombTo(q,x,y,d,1,1);return TRUE;
+}
+static void punchBomb(u16 i){
+    Actor *a=&player[i];u16 j;u8 d=a->dir;
+    s16 x=cx(a)+dx[d],y=cy(a)+dy[d];
+    if(!HAS(a,5))return;
+    for(j=0;j<MAX_BOMBS;j++){
+        Bomb *q=&bomb[j];u16 k;
+        if(!q->active||q->remote||q->motion||q->x!=x||q->y!=y)continue;
+        /* First valid landing at least three cells beyond the bomb. No wrapping. */
+        for(k=3;k<W;k++){
+            s16 nx=x+dx[d]*k,ny=y+dy[d]*k;
+            if(!inside(nx,ny))break;
+            if(bombDestination(nx,ny)){moveBombTo(q,nx,ny,d,2,k);return;}
+        }
+        return;
+    }
+}
 static bool pixelStep(u16 i,u8 d){
     Actor *a=&player[i];
     s16 x=a->x+dx[d],y=a->y+dy[d],delta;
+    if(HAS(a,4)&&terrainWalk(i,x,y)){
+        u16 k;
+        for(k=0;k<MAX_BOMBS;k++){
+            Bomb *q=&bomb[k];
+            if(!q->active||!overlaps(x,y,q->x*16,q->y*16))continue;
+            if((q->passMask&(1<<i))&&!(q->exitMask&(1<<i)))continue;
+            if(dx[d]&&((q->x*16-a->x)*dx[d]<=0||absv(q->y*16-a->y)>8))continue;
+            if(dy[d]&&((q->y*16-a->y)*dy[d]<=0||absv(q->x*16-a->x)>8))continue;
+            kickBomb(q,d);
+        }
+    }
     if(!canWalk(i,x,y)){
         /* Align only against terrain; a bomb does not cause side-sliding. */
-        if(terrainWalk(x,y))return FALSE;
+        if(terrainWalk(i,x,y))return FALSE;
         if(dx[d]){
             delta=((a->y+8)&~15)-a->y;
             if(!delta||absv(delta)>8)return FALSE;
@@ -182,7 +234,11 @@ static bool dying(void){
     return FALSE;
 }
 static void killPlayer(u16 i){
-    Actor *a=&player[i];if(!a->alive||a->inv)return;
+    Actor *a=&player[i];u16 j;if(!a->alive||a->inv)return;
+    if(a->shield){a->shield=0;a->inv=hz*2;return;}
+    a->abilities=0;a->speed=0;
+    /* Orphaned manual bombs get a normal fuse, so respawn cannot be blocked forever. */
+    for(j=0;j<MAX_BOMBS;j++)if(bomb[j].active&&bomb[j].owner==i&&bomb[j].remote){bomb[j].remote=0;bomb[j].fuse=hz*FUSE_SECONDS;}
     a->alive=0;a->moving=0;a->death=playerDeathDuration();{u16 k;for(k=0;k<MAX_BOMBS;k++)bomb[k].passMask&=~(1<<i);}if(a->lives)a->lives--;drawHUD();
 }
 static void drawItem(s16 x,s16 y){
@@ -192,35 +248,73 @@ static void drawItem(s16 x,s16 y){
         image(BG_A,ITEM_TOP+offset,2,2,1,1+x*2,5+y*2);
     }
 }
+/* Newly uncovered powers are protected until the fire goes out. A later
+ * blast against an exposed item destroys it before the flame is drawn. */
 static void blast(s16 x,s16 y,u8 mask){
-    if(items[y][x])drawCell(x,y);
+    if(items[y][x]&&!flames[y][x]){items[y][x]=0;drawCell(x,y);}
+    forecast[y][x]=0;
     flames[y][x]=(u8)(hz/2);links[y][x]|=mask;drawFlame(x,y);
 }
+static s16 bombGroundX(const Bomb *q){
+    if(q->motion==1&&q->travel<8)return q->fromx;
+    return q->x;
+}
+static s16 bombGroundY(const Bomb *q){
+    if(q->motion==1&&q->travel<8)return q->fromy;
+    return q->y;
+}
+/* One single extra cell after the FIRST crate, even at the normal range edge. */
+static u8 blastReach(s16 x,s16 y,u8 d,u8 r,u8 pierce){
+    u16 k;u8 reach=0,after=0;
+    for(k=1;k<=r||after;k++){
+        s16 nx=x+dx[d]*k,ny=y+dy[d]*k;
+        if(!inside(nx,ny)||map[ny][nx]==STONE)break;
+        reach=k;
+        if(after)break;
+        if(map[ny][nx]==CRATE){if(!pierce)break;after=1;}
+    }
+    return reach;
+}
 static void explode(u16 i){
-    s16 x,y,nx,ny;u16 d,j,k;u8 mask=0,reach[4],r;
-    if(!bomb[i].active)return;
-    x=bomb[i].x;y=bomb[i].y;r=bomb[i].range;bomb[i].active=0;
-    /* Compute reach before clearing crates or triggering other bombs. */
+    s16 x,y,nx,ny;u16 d,j,k;u8 mask=0,reach[4];Bomb *q=&bomb[i];
+    if(!q->active)return;
+    if(q->motion==2){q->fuse=0;return;}
+    x=bombGroundX(q);y=bombGroundY(q);q->active=0;
     for(d=0;d<4;d++){
-        reach[d]=0;
-        for(k=1;k<=r;k++){
-            nx=x+dx[d]*k;ny=y+dy[d]*k;
-            if(!inside(nx,ny)||map[ny][nx]==STONE)break;
-            reach[d]=k;
-            if(map[ny][nx]==CRATE)break;
-        }
+        reach[d]=blastReach(x,y,d,q->range,q->pierce);
         if(reach[d])mask|=1<<d;
     }
     blast(x,y,mask);
     for(d=0;d<4;d++)for(k=1;k<=reach[d];k++){
         nx=x+dx[d]*k;ny=y+dy[d]*k;
         if(map[ny][nx]==CRATE){
-            map[ny][nx]=FLOOR;items[ny][nx]=hidden[ny][nx];hidden[ny][nx]=0;drawCell(nx,ny);
-        }
-        blast(nx,ny,(1<<((d+2)&3))|(k<reach[d]?(1<<d):0));
-        /* Chain reaction is handled by the update pass after all blasts. */
+            u8 item=hidden[ny][nx];
+            map[ny][nx]=FLOOR;hidden[ny][nx]=0;drawCell(nx,ny);
+            blast(nx,ny,(1<<((d+2)&3))|(k<reach[d]?(1<<d):0));
+            items[ny][nx]=item;
+        }else blast(nx,ny,(1<<((d+2)&3))|(k<reach[d]?(1<<d):0));
     }
-    for(j=0;j<MAX_BOMBS;j++)if(bomb[j].active&&flames[bomb[j].y][bomb[j].x])explode(j);
+    for(j=0;j<MAX_BOMBS;j++)if(bomb[j].active&&bomb[j].motion!=2&&flames[bombGroundY(&bomb[j])][bombGroundX(&bomb[j])])explode(j);
+}
+static void detonateOldest(u16 i){
+    u16 j,slot=MAX_BOMBS,age=0;
+    for(j=0;j<MAX_BOMBS;j++)if(bomb[j].active&&bomb[j].remote&&bomb[j].owner==i){
+        u16 elapsed=(u16)(bombSerial-bomb[j].age);
+        if(slot==MAX_BOMBS||elapsed>age){slot=j;age=elapsed;}
+    }
+    if(slot<MAX_BOMBS)explode(slot);
+}
+static void moveBomb(Bomb *q){
+    u16 total,unit=hz;
+    if(!q->motion)return;
+    total=q->distance*16;
+    q->credit+=q->motion==1?128:160;
+    while(q->credit>=unit&&q->travel<total){q->credit-=unit;q->travel++;}
+    if(q->travel>=total){
+        u8 old=q->motion,d=q->dir;
+        q->motion=0;
+        if(old==1&&(q->remote||q->fuse)&&!flames[q->y][q->x])kickBomb(q,d);
+    }
 }
 static void bombsUpdate(void){
     u16 i;s16 x,y;
@@ -229,19 +323,44 @@ static void bombsUpdate(void){
         else if(frames%5==0)drawFlame(x,y);
     }
     for(i=0;i<MAX_BOMBS;i++)if(bomb[i].active){
-        if(flames[bomb[i].y][bomb[i].x]||!--bomb[i].fuse)explode(i);
+        Bomb *q=&bomb[i];moveBomb(q);
+        if(!q->remote&&q->fuse)q->fuse--;
+        if(q->motion!=2&&(flames[bombGroundY(q)][bombGroundX(q)]||(!q->remote&&!q->fuse)))explode(i);
+    }
+}
+/* Shared screen: when either live player has precision, show the union of
+ * immediate blast footprints. Draw only changed cells, behind sprites. */
+static void updateForecast(void){
+    u8 next[H][W];u16 i,d,k;s16 x,y;
+    for(y=0;y<H;y++)for(x=0;x<W;x++)next[y][x]=0;
+    if((player[0].alive&&HAS(&player[0],15))||(player[1].alive&&HAS(&player[1],15))){
+        for(i=0;i<MAX_BOMBS;i++)if(bomb[i].active){
+            Bomb *q=&bomb[i];x=bombGroundX(q);y=bombGroundY(q);next[y][x]=1;
+            for(d=0;d<4;d++)for(k=1;k<=blastReach(x,y,d,q->range,q->pierce);k++)next[y+dy[d]*k][x+dx[d]*k]=1;
+        }
+    }
+    for(y=1;y<H-1;y++)for(x=1;x<W-1;x++){
+        if(items[y][x]||flames[y][x]){forecast[y][x]=0;continue;}
+        if(next[y][x]!=forecast[y][x]){
+            if(next[y][x])image(BG_A,SHADE_ART,2,2,3,1+x*2,5+y*2);
+            else clearCell(x,y);
+            forecast[y][x]=next[y][x];
+        }
     }
 }
 static bool putBomb(u16 i){
-    s16 x=cx(&player[i]),y=cy(&player[i]);u16 k,j,used=0,slot=MAX_BOMBS;
+    s16 x=cx(&player[i]),y=cy(&player[i]);u16 k,j,used=0,slot=MAX_BOMBS;u8 hasP=0;
     if(blocked(x,y)||flames[y][x])return FALSE;
     for(k=0;k<MAX_BOMBS;k++){
-        if(bomb[k].active){if(bomb[k].owner==i)used++;}
+        if(bomb[k].active){if(bomb[k].owner==i){used++;if(bomb[k].special)hasP=1;}}
         else if(slot==MAX_BOMBS)slot=k;
     }
     if(used>=player[i].capacity||slot==MAX_BOMBS)return FALSE;
     bomb[slot].x=x;bomb[slot].y=y;bomb[slot].active=1;
-    bomb[slot].owner=i;bomb[slot].range=player[i].range;
+    bomb[slot].owner=i;bomb[slot].special=HAS(&player[i],9)&&!hasP;
+    bomb[slot].range=bomb[slot].special?W:player[i].range;
+    bomb[slot].remote=!!HAS(&player[i],6);bomb[slot].pierce=!!HAS(&player[i],10);
+    bomb[slot].age=++bombSerial;bomb[slot].motion=0;bomb[slot].travel=0;bomb[slot].credit=0;
     bomb[slot].fuse=hz*FUSE_SECONDS;bomb[slot].passMask=0;bomb[slot].exitMask=0;
     for(j=0;j<2;j++)if(player[j].alive&&overlaps(player[j].x,player[j].y,x*16,y*16)){
         bomb[slot].passMask|=1<<j;
@@ -252,8 +371,16 @@ static bool putBomb(u16 i){
 static void collectItem(u16 i){
     Actor *a=&player[i];s16 x=cx(a),y=cy(a);u8 item=items[y][x];
     if(!item||flames[y][x])return;
-    if(item==1)a->capacity++;
-    else if(item==2)a->range++;
+    switch(item){
+        case 1:if(a->capacity<8)a->capacity++;break;
+        case 2:if(a->range<8)a->range++;break;
+        case 3:if(a->speed<5)a->speed++;break;
+        case 4:case 5:case 6:case 7:case 8:case 9:case 10:case 15:a->abilities|=POWER(item);break;
+        case 11:a->shield=1;break;
+        case 12:if(a->lives<9)a->lives++;drawHUD();break;
+        case 13:if(a->inv<hz*8)a->inv=hz*8;break;
+        case 14:seconds=seconds>270?300:seconds+30;drawHUD();break;
+    }
     items[y][x]=0;clearCell(x,y);drawCell(x,y);
 }
 static void controls(void){
@@ -268,7 +395,10 @@ static void controls(void){
             oldPad[i]=pad;continue;
         }
         if(a->inv)a->inv--;
-        if(pressed&(BUTTON_A|BUTTON_B|BUTTON_C))putBomb(i);
+        /* A=Square, B=Circle, C=Cross (configure in emulator). */
+        if(pressed&BUTTON_B)putBomb(i);
+        if(pressed&BUTTON_A)punchBomb(i);
+        if(pressed&BUTTON_C)detonateOldest(i);
         {
             u8 d=4;
             if(pad&BUTTON_UP)d=0;
@@ -279,8 +409,9 @@ static void controls(void){
             if(d<4){
                 if(doorOpen&&d==0&&absv(a->x-9*16)<=5&&a->y<=18){exitPlayer=i;endState=4;screenTick=0;oldPad[i]=pad;return;}
                 /* Fresh tap and continuous hold; no tile commitment. */
-                if(!(pad&oldPad[i]&(BUTTON_UP|BUTTON_RIGHT|BUTTON_DOWN|BUTTON_LEFT)))a->credit=hz*10-PLAYER_SPEED*10;
-                a->dir=d;a->credit+=PLAYER_SPEED*10;
+                u16 speed=(PLAYER_SPEED+a->speed*10)*10;
+                if(!(pad&oldPad[i]&(BUTTON_UP|BUTTON_RIGHT|BUTTON_DOWN|BUTTON_LEFT)))a->credit=speed<hz*10?hz*10-speed:0;
+                a->dir=d;a->credit+=speed;
                 while(a->credit>=hz*10){
                     a->credit-=hz*10;
                     if(pixelStep(i,d))a->moving=1;
@@ -436,7 +567,7 @@ static void render(void){
             bool ghost=a->death&&elapsed>=hz*4/5&&elapsed<hz*21/10;
             u16 rise=ghost?elapsed-hz*4/5:0;
             u16 f=ghost?rise*4/(hz*13/10):0;if(f>3)f=3;
-            sprite(7+MAX_BOMBS+i,X0+a->x,Y0+a->y-14-(s16)(rise*22/hz),NEW_PLAYER+(24+f)*6,1,3,FALSE,ghost);
+            sprite(11+MAX_BOMBS+i,X0+a->x,Y0+a->y-14-(s16)(rise*22/hz),NEW_PLAYER+(24+f)*6,1,3,FALSE,ghost);
         }
     }
     for(i=0;i<5;i++){
@@ -460,19 +591,38 @@ static void render(void){
             sprite(i+2,X0+a->x,Y0+a->y-8,t,3,3,a->dir==3,a->alive||a->death);
         }
     }
+    /* Two P overlays and two shield sprites; the earlier SAT entry has priority. */
+    for(i=0;i<2;i++){
+        sprite(7+i,-32,-32,P_ART,3,2,FALSE,FALSE);
+        sprite(9+MAX_BOMBS+i,X0+player[i].x,Y0+player[i].y-8,SHIELD_ART,1,3,FALSE,player[i].alive&&player[i].shield);
+    }
     for(i=0;i<MAX_BOMBS;i++){
-        u16 progress=0;if(bomb[i].active){u16 age=hz*FUSE_SECONDS-bomb[i].fuse;u16 interval=bomb[i].fuse>hz?hz/5:hz/12;progress=(age/interval)%4;if(bomb[i].fuse<hz/3)progress=3+(age/(hz/15))%2;}
-        sprite(i+7,X0+bomb[i].x*16,Y0+bomb[i].y*16,BOMB_ART+progress*4,1,2,FALSE,bomb[i].active);
+        Bomb *q=&bomb[i];u16 progress=0,tile=BOMB_ART,pal=1;
+        s16 x=q->x*16,y=q->y*16,lift=0;
+        if(q->active){
+            if(q->motion){
+                x=q->fromx*16+dx[q->dir]*(s16)q->travel;y=q->fromy*16+dy[q->dir]*(s16)q->travel;
+                if(q->motion==2){s16 length=q->distance*16,pos=(u16)(q->travel*16/length);lift=pos*(16-pos)*18/64;}
+            }
+            if(q->remote){tile=REMOTE_ART+((frames/(hz/4))&1)*4;pal=3;}
+            else{
+                u16 age=hz*FUSE_SECONDS-q->fuse,interval=q->fuse>hz?hz/5:hz/12;
+                progress=(age/interval)%4;if(q->fuse<hz/3)progress=3+(age/(hz/15))%2;
+                tile=BOMB_ART+progress*4;
+            }
+            if(q->special)sprite(7+q->owner,X0+x,Y0+y-lift,P_ART,3,2,FALSE,TRUE);
+        }
+        sprite(i+9,X0+x,Y0+y-lift,tile,pal,2,FALSE,q->active);
     }
     VDP_updateSprites(NSPR,DMA_QUEUE);
 }
 static void startLevel(void){
     u16 x,y,i;
     VDP_clearPlane(BG_A,TRUE);VDP_clearPlane(BG_B,TRUE);
-    frames=0;seconds=180;secondTick=0;endState=0;doorOpen=0;
+    frames=0;seconds=180;secondTick=0;endState=0;doorOpen=0;bombSerial=0;
     for(y=0;y<H;y++)for(x=0;x<W;x++){
         map[y][x]=(!inside(x,y)||(!(x&1)&&!(y&1)))?STONE:FLOOR;
-        flames[y][x]=0;links[y][x]=0;hidden[y][x]=0;items[y][x]=0;
+        flames[y][x]=0;links[y][x]=0;hidden[y][x]=0;items[y][x]=0;forecast[y][x]=0;
     }
     for(i=0;i<sizeof(crates)/sizeof(crates[0]);i++)if(map[crates[i][1]][crates[i][0]]==FLOOR)map[crates[i][1]][crates[i][0]]=CRATE;
     for(i=0;i<ITEM_COUNT;i++)hidden[powerCrates[i][1]][powerCrates[i][0]]=i+1;
@@ -553,12 +703,12 @@ int main(bool hardReset){
             frames++;
             tickDeaths();controls();
             if(endState==4){render();SYS_doVBlankProcess();continue;}
-            bombsUpdate();monsters();
+            bombsUpdate();monsters();updateForecast();
             for(i=0;i<2;i++)if(player[i].alive&&flames[cy(&player[i])][cx(&player[i])])killPlayer(i);
             if(++secondTick>=hz){
                 secondTick=0;if(seconds)seconds--;
                 if(!seconds){
-                    for(i=0;i<2;i++)if(player[i].alive){player[i].inv=0;killPlayer(i);}
+                    for(i=0;i<2;i++)if(player[i].alive){player[i].inv=0;player[i].shield=0;killPlayer(i);}
                     seconds=180;
                 }
                 drawHUD();

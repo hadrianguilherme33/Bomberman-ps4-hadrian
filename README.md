@@ -1,4 +1,4 @@
-# Castelo Esquecido - V0.1.1
+# Castelo Esquecido - V0.1.2
 Mega Drive / Genesis, SGDK, cooperativo local para dois controles.
 Fase 1-1: direcional para andar, A/B/C para bomba (mapear círculo do PS4 para B), Start para voltar com vidas restantes.
 Arte: pixels recortados da folha aprovada, convertidos para tiles de 8x8, quatro paletas de 16 cores. O arquivo assets/packed.b64 guarda os dados gráficos comprimidos sem perda após a conversão. tools/prepare_art.py reconstrói o cabeçalho SGDK e valida o tamanho.
@@ -29,3 +29,6 @@ Remove bomb placement animation; reuse original left-facing cels with native nea
 
 ## V0.1.1
 15 distinct fixed crates, one power each. Golden two-layer icons from approved art; red P denotes maximum range (visual only). Only capacity and range affect collecting player. Normal bomb uses approved blue art, five animated frames, unchanged fuse and collision. All other effects deferred. Native 16x16 adaptation uses existing palettes; no changes to map, monsters or players.
+
+## V0.1.2
+All fifteen powers active. Mega Drive B = place (PS4 Circle), A = punch (Square), C = detonate oldest (Cross), Start = respawn; configure emulator mapping. Kick on contact takes precedence over bomb pass, blocked kick permits pass. Remote bombs fixed, chronological individual detonation, chain reactions, normal fuse after owner's death. Punch flies three tiles beyond bomb, searches forward for a valid landing, fuse continues and expired fuse detonates on landing. Piercing reaches one tile beyond first crate, even at normal range edge, stone stops. Max eight bombs/player, eight normal range, five speed levels, eight seconds invincibility, two seconds post-shield immunity, time +30 capped 300. Revealed powers burn only once previous flame clears. Shared-screen sparse prediction overlay uses the same blast reach logic. Existing map and character art unchanged. Emulator validation required.

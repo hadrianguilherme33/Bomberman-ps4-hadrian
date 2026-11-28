@@ -13,7 +13,8 @@ typedef int16_t s16; typedef uint16_t u16; typedef uint8_t u8; typedef int8_t s8
 #define FALSE false
 #define W 19
 #define H 11
-#define MAX_BOMBS 4
+#define MAX_BOMBS 16
+#define MONSTERS 5
 #define FLOOR 0
 #define STONE 1
 #define CRATE 2
@@ -55,7 +56,7 @@ int main(void){
  reset();map[5][6]=STONE;assert(pixelStep(0,1));assert(!pixelStep(0,1));
  reset();player[0].x=83;map[6][6]=STONE;
  for(int n=0;n<20;n++)pixelStep(0,2);
- assert(player[0].y>=96);assert(terrainWalk(player[0].x,player[0].y));
+ assert(player[0].y>=96);assert(terrainWalk(0,player[0].x,player[0].y));
  reset();assert(putBomb(0));for(int n=0;n<16;n++)assert(pixelStep(0,1));assert(putBomb(0));
  for(int n=0;n<16;n++)assert(pixelStep(0,1));assert(putBomb(0));
  assert(!canWalk(0,95,80));
